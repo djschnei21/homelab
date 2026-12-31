@@ -55,8 +55,9 @@ check "node updates one client at a time" grep -q 'max_parallel = 1' "$NODE"
 check "node has no API key" lacks "$NODE" "apiKey"
 check "node has no nomad variable" lacks "$NODE" "nomadVar"
 check "node matches the extent and CHAP settings" bash -c 'grep -q "extentBlocksize: 4096" "$1" && grep -q "targetGroupAuthType: CHAP" "$1"' bash "$NODE"
+# OpenSSL 3.5 prints "CN=name" by default. -nameopt oneline keeps "CN = name".
 check "CA file is the homelab-nas2-ca certificate" bash -c '
-  openssl x509 -in "$1" -noout -subject -enddate -ext basicConstraints |
+  openssl x509 -in "$1" -noout -subject -nameopt oneline -enddate -ext basicConstraints |
     grep -q "CN = homelab-nas2-ca" &&
   openssl x509 -in "$1" -noout -enddate | grep -q "Sep 28 19:01:38 2036 GMT" &&
   openssl x509 -in "$1" -noout -ext basicConstraints | grep -q "CA:TRUE"

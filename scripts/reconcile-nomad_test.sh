@@ -170,6 +170,7 @@ check "observability namespace from file" assert_eq "$(namespace_for nomad_jobs/
 check "node-exporter namespace from file" assert_eq "$(namespace_for nomad_jobs/observability/node-exporter.nomad.hcl)" "default"
 check "plugins directory default" assert_eq "$(namespace_for nomad_jobs/plugins/democratic-csi-iscsi-nodes.nomad.hcl)" "default"
 check "plugins controller directory default" assert_eq "$(namespace_for nomad_jobs/plugins/democratic-csi-iscsi-controller.nomad.hcl)" "default"
+check "scrapjack directory default" assert_eq "$(namespace_for nomad_jobs/scrapjack/scrapjack.nomad.hcl)" "default"
 check "tailscale directory default" assert_eq "$(namespace_for nomad_jobs/tailscale/tailscale-proxy.nomad.hcl)" "default"
 
 write_job "nomad_jobs/bitcoin/override.nomad.hcl" 'job "override" {
@@ -579,7 +580,7 @@ check "no workflow uses pull_request_target" bash -c "! grep -q pull_request_tar
 nomad_vars_use_task_paths() {
   awk '
     function quoted(s) { sub(/^[^"]*"/, "", s); sub(/".*$/, "", s); return s }
-    FNR == 1 { job = ""; group = ""; task = "" }
+    FNR == 1 { job = ""; group = ""; task = ""; in_secret = 0 }
     /^[[:space:]]*job[[:space:]]+"/ { job = quoted($0) }
     /^[[:space:]]*group[[:space:]]+"/ { group = quoted($0); task = "" }
     /^[[:space:]]*task[[:space:]]+"/ { task = quoted($0) }
@@ -592,6 +593,14 @@ nomad_vars_use_task_paths() {
         n++
         line = substr(line, RSTART + RLENGTH)
       }
+      # A secret block reads a variable through the same workload identity.
+      if ($0 ~ /^[[:space:]]*secret[[:space:]]+"/) in_secret = 1
+      else if (in_secret && $0 ~ /^[[:space:]]*path[[:space:]]*=/) {
+        path = quoted($0)
+        want = "nomad/jobs/" job "/" group "/" task
+        if (path != want) { print FILENAME ": " path " is not " want > "/dev/stderr"; bad = 1 }
+        n++
+      } else if ($0 ~ /^[[:space:]]*}/) in_secret = 0
     }
     END { exit (bad || n == 0) }
   ' "$@"
@@ -613,6 +622,18 @@ EOT
 }'
 rejects_shared_path() { ! nomad_vars_use_task_paths "$1" 2>/dev/null; }
 check "a job-level nomadVar is rejected" rejects_shared_path "$TMP/tree/nomad_jobs/bitcoin/shared.nomad.hcl"
+write_job "nomad_jobs/scrapjack/shared.nomad.hcl" 'job "shared" {
+  group "g" {
+    task "t" {
+      secret "s" {
+        provider = "nomad"
+        path     = "nomad/jobs/shared"
+      }
+    }
+  }
+}'
+check "a job-level secret path is rejected" rejects_shared_path "$TMP/tree/nomad_jobs/scrapjack/shared.nomad.hcl"
+check "scrapjack reads its own secret path" nomad_vars_use_task_paths "$ROOT/nomad_jobs/scrapjack/scrapjack.nomad.hcl"
 
 TS="$ROOT/nomad_jobs/tailscale/tailscale-proxy.nomad.hcl"
 check "render task has an env workload identity" awk '
@@ -759,7 +780,7 @@ PY
 warm_up_ok() {
   local out site
   out="$(warm_case up)"
-  for site in alby grafana mempool prometheus; do
+  for site in alby grafana mempool prometheus scrapjack; do
     if ! grep -qx "warmed ${site}" <<<"$out" ||
       ! grep -qx "CONNECT ${site}.example.ts.net:443 HTTP/1.1" <<<"$out" ||
       ! grep -qx "sni ${site}.example.ts.net" <<<"$out"; then
@@ -771,7 +792,7 @@ warm_up_ok() {
 warm_gives_up() {
   local out
   out="$(warm_case "$1")"
-  if [[ "$(grep -c '^warm failed ' <<<"$out")" != 4 ]] || grep -q -e '^warmed ' -e 'still running' <<<"$out"; then
+  if [[ "$(grep -c '^warm failed ' <<<"$out")" != 5 ]] || grep -q -e '^warmed ' -e 'still running' <<<"$out"; then
     printf '%s\n' "$out" >&2
     return 1
   fi
@@ -779,6 +800,45 @@ warm_gives_up() {
 check "render warms every site through the proxy" warm_up_ok
 check "render warm-up rejects an untrusted cert" warm_gives_up untrusted
 check "render warm-up gives up when the proxy is down" warm_gives_up down
+
+# Renders with the game service missing, then present, then missing again.
+game_site_case() {
+  TS_TAILNET=example.ts.net timeout 30 python3 - "$WARM_DIR" <<'PY'
+import importlib.util, sys
+
+spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+missing = {"scrapjack"}
+
+def svc(name, ns="default"):
+    if name in missing:
+        raise RuntimeError(f"no instances for {name}@{ns}")
+    return ("10.0.0.2", 20000) if name == "scrapjack" else ("10.0.0.1", 8080)
+
+r.svc = svc
+before, _ = r.render()
+assert "bind tailscale/scrapjack" not in before
+assert "bind tailscale/grafana" in before
+missing.clear()
+up, _ = r.render()
+assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n  reverse_proxy 10.0.0.2:20000\n}" in up
+assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in up
+missing.add("scrapjack")
+after, _ = r.render()
+assert after == up
+# The other sites stay required.
+missing.add("grafana")
+try:
+    r.render()
+except RuntimeError:
+    sys.exit(0)
+sys.exit("a missing grafana service must still fail the render")
+PY
+}
+check "a missing game service leaves the other sites alone" game_site_case
+check "caddy gets the game site's auth key" grep -qxF 'TS_AUTHKEY_SCRAPJACK={{ .TS_AUTHKEY_SCRAPJACK }}' "$TS"
+check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' '$WARM_DIR/render.py'"
 
 # Body of a workflow step's `run: |` block, dedented.
 workflow_step_script() {
