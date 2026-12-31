@@ -3,7 +3,7 @@ job "tailscale-proxy" {
   namespace   = "default"
 
   meta {
-    version = "2026-08-20-v4"
+    version = "2026-12-30-v1"
   }
 
   group "proxy" {
@@ -72,6 +72,18 @@ def svc(name, ns="default"):
     inst = data[0]
     return inst["Address"], inst["Port"]
 
+# The game site is optional. While its service is missing, keep the last
+# address, or leave the site out, so the other sites keep updating.
+game_last = None
+
+def game_svc():
+    global game_last
+    try:
+        game_last = svc("scrapjack")
+    except Exception as e:
+        print(f"scrapjack lookup failed: {e}", flush=True)
+    return game_last
+
 def site(name, upstream):
     return f'''https://{name}.{TAILNET} {{
   bind tailscale/{name}
@@ -85,6 +97,8 @@ def render():
     mempool = svc("mempool-frontend", "bitcoin")
     alby = svc("albyhub", "bitcoin")
     electrs = svc("electrs-rpc", "bitcoin")
+    game = game_svc()
+    game_site = "\n" + site("scrapjack", f"{game[0]}:{game[1]}") if game else ""
     caddy = f'''{{
   auto_https disable_redirects
   servers {{
@@ -112,6 +126,12 @@ def render():
       hostname alby
       state_dir /data/caddy-ts/alby
     }}
+    scrapjack {{
+      hostname scrapjack
+      state_dir /data/caddy-ts/scrapjack
+      auth_key {{env.TS_AUTHKEY_SCRAPJACK}}
+      tags tag:scrapjack
+    }}
   }}
 }}
 
@@ -123,7 +143,7 @@ def render():
 {site("prometheus", f"{prometheus[0]}:{prometheus[1]}")}
 {site("mempool", f"{mempool[0]}:{mempool[1]}")}
 {site("alby", f"{alby[0]}:{alby[1]}")}
-'''
+{game_site}'''
     electrs_env = f"ELECTRS_HOST={electrs[0]}\nELECTRS_PORT={electrs[1]}\n"
     return caddy, electrs_env
 
@@ -213,6 +233,7 @@ EOF
         data        = <<EOF
 {{ with nomadVar "nomad/jobs/tailscale-proxy/proxy/caddy" }}
 TS_AUTHKEY={{ .TS_AUTHKEY }}
+TS_AUTHKEY_SCRAPJACK={{ .TS_AUTHKEY_SCRAPJACK }}
 {{ end }}
 EOF
         destination = "${NOMAD_SECRETS_DIR}/ts.env"

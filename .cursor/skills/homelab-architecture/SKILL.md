@@ -24,17 +24,18 @@ Datacenter `homelab`. pinode1 is the Nomad server. pinode2, pinode3, and pinode4
 | `node-exporter` | `default` | `nomad_jobs/observability/node-exporter.nomad.hcl` | system job, group `exporters`, one task per client |
 | `democratic-csi-iscsi-controller` | `default` | `nomad_jobs/plugins/democratic-csi-iscsi-controller.nomad.hcl` | CSI controller |
 | `democratic-csi-iscsi-nodes` | `default` | `nomad_jobs/plugins/democratic-csi-iscsi-nodes.nomad.hcl` | CSI node plugin |
+| `scrapjack` | `default` | `nomad_jobs/scrapjack/scrapjack.nomad.hcl` | game server, group `game`, task `server` |
 | `tailscale-proxy` | `default` | `nomad_jobs/tailscale/tailscale-proxy.nomad.hcl` | group `proxy` |
 
-Namespace `bitcoin` is `nomad_namespaces/bitcoin-ns.nomad.hcl`. `scripts/reconcile-nomad.sh` reads the namespace from the job file, else from the directory (`nomad_jobs/bitcoin` → `bitcoin`; observability, plugins, and tailscale → `default`).
+Namespace `bitcoin` is `nomad_namespaces/bitcoin-ns.nomad.hcl`. `scripts/reconcile-nomad.sh` reads the namespace from the job file, else from the directory (`nomad_jobs/bitcoin` → `bitcoin`; observability, plugins, scrapjack, and tailscale → `default`).
 
-Nomad service names: `bitcoin-rpc`, `bitcoin-p2p`, `electrs-rpc`, `mempool-backend`, `mempool-frontend`, `albyhub`, `prometheus`, `grafana`, `node-exporter`, `tailscale-proxy`.
+Nomad service names: `bitcoin-rpc`, `bitcoin-p2p`, `electrs-rpc`, `mempool-backend`, `mempool-frontend`, `albyhub`, `prometheus`, `grafana`, `node-exporter`, `scrapjack`, `tailscale-proxy`.
 
 ## Discovery and secrets
 
 Tasks find each other with `nomadService` inside a template (`{{ range nomadService "bitcoin-rpc" }}`, and the same for `electrs-rpc` and the other names above). The lookups are in `nomad_jobs/bitcoin/bitcoin-stack.nomad.hcl` and `nomad_jobs/observability/prometheus.nomad.hcl`.
 
-Secrets are Nomad variables, read in those templates with `nomadVar "nomad/jobs/<job>/<group>/<task>"`. A workload identity reads its own job, group, and task paths. Open the task that consumes the value; that path is the variable.
+Secrets are Nomad variables, read in those templates with `nomadVar "nomad/jobs/<job>/<group>/<task>"`. A workload identity reads its own job, group, and task paths. Open the task that consumes the value; that path is the variable. `scrapjack` reads its registry login from the same kind of path through a `secret` block.
 
 ## Storage
 
