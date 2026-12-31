@@ -822,7 +822,8 @@ assert "bind tailscale/scrapjack" not in before
 assert "bind tailscale/grafana" in before
 missing.clear()
 up, _ = r.render()
-assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n  reverse_proxy 10.0.0.2:20000\n}" in up
+assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n" in up
+assert "  reverse_proxy 10.0.0.2:20000 {\n" in up
 assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in up
 missing.add("scrapjack")
 after, _ = r.render()
@@ -838,7 +839,162 @@ PY
 }
 check "a missing game service leaves the other sites alone" game_site_case
 check "caddy gets the game site's auth key" grep -qxF 'TS_AUTHKEY_SCRAPJACK={{ .TS_AUTHKEY_SCRAPJACK }}' "$TS"
-check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' '$WARM_DIR/render.py'"
+check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' -e '\${' -e '%{' '$WARM_DIR/render.py'"
+
+# The game site's own limits. The other sites keep the plain proxy block.
+game_site_limits() {
+  TS_TAILNET=example.ts.net timeout 30 python3 - "$WARM_DIR" <<'PY'
+import importlib.util, sys
+
+spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+r.svc = lambda name, ns="default": ("10.0.0.2", 20000)
+caddy, _ = r.render()
+assert caddy.count("{") == caddy.count("}")
+# Caddy uses the first matching servers block and ignores the rest.
+own = caddy.index("  servers tailscale/scrapjack:443 {\n    protocols h1 h2\n")
+assert own < caddy.index("  servers {\n    protocols h1 h2\n  }\n")
+head, game = caddy.split("https://scrapjack.example.ts.net {\n")
+assert "https://alby.example.ts.net {\n  bind tailscale/alby\n  reverse_proxy 10.0.0.2:20000\n}\n" in head
+assert "request_body" not in head
+lines = [line.strip() for line in game.splitlines()]
+for want in ("@health path /healthz /healthz/*", "respond 404", "request_body {", "max_size 64KiB",
+             "header_up X-Real-IP {remote_host}", "header_up -Forwarded", "header_up -X-SJ-Proxy",
+             "-Server", "dial_timeout 3s", "response_header_timeout 30s"):
+    assert want in lines, want
+# These would close or stall live WebSockets.
+for line in caddy.splitlines():
+    word = (line.split() or [""])[0]
+    assert word not in ("stream_timeout", "read_timeout", "write_timeout", "write", "max_conns_per_host", "trusted_proxies"), line
+PY
+}
+check "game site has its own limits" game_site_limits
+
+GAME="$ROOT/nomad_jobs/scrapjack/scrapjack.nomad.hcl"
+# Value of one key in the game task's env block, without quotes.
+game_env() {
+  awk -v key="$2" '
+    /^[[:space:]]*env[[:space:]]*\{/ { in_env = 1; next }
+    in_env && /^[[:space:]]*\}/ { in_env = 0 }
+    in_env && $1 == key && $2 == "=" { v = $0; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v); print v }
+  ' "$1"
+}
+game_env_is() { [[ "$(game_env "$1" "$2")" == "$3" ]]; }
+# Looks at the whole file outside comments, so a template cannot set them.
+game_lacks() {
+  local body
+  body="$(grep -Ev '^[[:space:]]*(#|//)' "$1")" || return 1
+  ! grep -Eq "(^|[^A-Za-z0-9_])$2([^A-Za-z0-9_]|$)" <<<"$body"
+}
+game_rejects() { ! "$@"; }
+
+# The image leaves multiplayer off. A template or a command line flag would
+# override the env block, so the flag may appear once and only there.
+game_multiplayer_on() {
+  local body
+  body="$(grep -Ev '^[[:space:]]*(#|//)' "$1")" || return 1
+  game_env_is "$1" SJ_MULTIPLAYER 1 &&
+    [[ "$(grep -o SJ_MULTIPLAYER <<<"$body" | wc -l)" -eq 1 ]] &&
+    ! grep -Eq -- '--(multiplayer|dev)' <<<"$body"
+}
+check "scrapjack turns multiplayer on" game_multiplayer_on "$GAME"
+check "scrapjack runs in production mode" game_env_is "$GAME" NODE_ENV production
+check "scrapjack does not set SJ_DEV" game_lacks "$GAME" SJ_DEV
+check "scrapjack does not set SJ_LIMITS" game_lacks "$GAME" SJ_LIMITS
+check "scrapjack allows its own origin" game_env_is "$GAME" ALLOWED_ORIGINS \
+  "https://scrapjack.$(sed -n 's/^[[:space:]]*TS_TAILNET[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' "$TS")"
+
+sed 's/SJ_MULTIPLAYER *=.*/SJ_MULTIPLAYER = "0"/' "$GAME" >"$TMP/game-off.hcl"
+sed '/SJ_MULTIPLAYER/d' "$GAME" >"$TMP/game-unset.hcl"
+sed 's/SJ_MULTIPLAYER/# SJ_MULTIPLAYER/' "$GAME" >"$TMP/game-commented.hcl"
+sed 's/MAX_ROOMS/SJ_DEV = "1"\n        SJ_LIMITS = "off"\n        MAX_ROOMS/' "$GAME" >"$TMP/game-dev.hcl"
+check "scrapjack with multiplayer off is rejected" game_rejects game_multiplayer_on "$TMP/game-off.hcl"
+check "scrapjack without the multiplayer flag is rejected" game_rejects game_multiplayer_on "$TMP/game-unset.hcl"
+check "scrapjack with a commented-out flag is rejected" game_rejects game_multiplayer_on "$TMP/game-commented.hcl"
+sed 's/init *=.*/args = ["--multiplayer=0"]/' "$GAME" >"$TMP/game-args.hcl"
+check "scrapjack with a command line override is rejected" game_rejects game_multiplayer_on "$TMP/game-args.hcl"
+check "scrapjack with SJ_DEV is rejected" game_rejects game_lacks "$TMP/game-dev.hcl" SJ_DEV
+check "scrapjack with SJ_LIMITS is rejected" game_rejects game_lacks "$TMP/game-dev.hcl" SJ_LIMITS
+
+# The bridge gateway plus every client address that Prometheus scrapes.
+game_trusts_clients() {
+  local want got
+  want="$({
+    echo 172.26.64.1/32
+    sed -n 's/.*targets: \["\([0-9.]*\):9100"\].*/\1\/32/p' "$ROOT/nomad_jobs/observability/prometheus.nomad.hcl"
+  } | sort)"
+  got="$(game_env "$GAME" TRUSTED_PROXIES | tr ',' '\n' | sort)"
+  [[ "$(wc -l <<<"$want")" -gt 1 ]] && assert_eq "$got" "$want"
+}
+check "scrapjack trusts only the cluster's proxy addresses" game_trusts_clients
+
+# One static port outside Nomad's dynamic range that no other job reserves.
+game_owns_port() {
+  local port
+  port="$(sed -n 's/^[[:space:]]*static[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$GAME")"
+  [[ "$port" =~ ^[0-9]+$ ]] && ((port > 1024 && port < 65536 && (port < 20000 || port > 32000))) || return 1
+  [[ "$(grep -rE --include='*.hcl' "^[[:space:]]*static[[:space:]]*=[[:space:]]*${port}([^0-9]|\$)" "$ROOT/nomad_jobs" "$ROOT/tests" | wc -l)" -eq 1 ]]
+}
+check "scrapjack has its own port outside the dynamic range" game_owns_port
+
+check "scrapjack runs one group match at a time" game_env_is "$GAME" MAX_RAIDS 1
+
+# The server builds its maps before it listens: about 21 s under the task's
+# CPU share and about 47 s under half of it. Succeeds when the boot fits
+# inside every deadline of the job.
+game_boot_fits() {
+  timeout 30 python3 - "$1" <<'PY'
+import re, sys
+
+# Each `key = value` by the path of the blocks around it, such as
+# "job/group/task/service/check/check_restart/grace".
+vals, stack = {}, []
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if line.startswith(("#", "//")):
+        continue
+    m = re.match(r'(\w+)(\s+"[^"]*")*\s*\{$', line)
+    if m:
+        stack.append(m.group(1))
+    elif line == "}":
+        stack.pop()
+    else:
+        m = re.match(r'(\w+)\s*=\s*"?([^"\s]+)"?', line)
+        if m:
+            vals["/".join(stack + [m.group(1)])] = m.group(2)
+
+def secs(key):
+    m = re.fullmatch(r"(\d+)([sm])", vals.get(key, ""))
+    if not m:
+        sys.exit(f"{key} is missing or not in whole seconds or minutes")
+    return int(m.group(1)) * (60 if m.group(2) == "m" else 1)
+
+# Only a task service restarts its grace period after a crash.
+if any(k.startswith("job/group/service/") for k in vals):
+    sys.exit("the service belongs inside the task")
+chk = "job/group/task/service/check/"
+upd = "job/group/update/"
+grace, interval = secs(chk + "check_restart/grace"), secs(chk + "interval")
+settle, healthy, progress = secs(upd + "min_healthy_time"), secs(upd + "healthy_deadline"), secs(upd + "progress_deadline")
+if grace < 120:
+    sys.exit(f"grace of {grace} s is too short for the boot")
+if healthy < grace + interval + settle:
+    sys.exit(f"healthy_deadline of {healthy} s does not cover grace, one check and min_healthy_time")
+if progress <= healthy:
+    sys.exit("progress_deadline must exceed healthy_deadline")
+PY
+}
+check "scrapjack deadlines leave time for the boot" game_boot_fits "$GAME"
+sed 's/grace *=.*/grace = "60s"/' "$GAME" >"$TMP/game-grace.hcl"
+sed 's/healthy_deadline *=.*/healthy_deadline = "2m"/' "$GAME" >"$TMP/game-healthy.hcl"
+sed 's/progress_deadline *=.*/progress_deadline = "1m"/' "$GAME" >"$TMP/game-progress.hcl"
+sed 's/^    task "server" {/    service {\n      name = "scrapjack"\n    }\n&/' "$GAME" >"$TMP/game-group.hcl"
+game_boot_rejected() { ! cmp -s "$GAME" "$1" && ! game_boot_fits "$1" 2>/dev/null; }
+check "scrapjack with a short grace is rejected" game_boot_rejected "$TMP/game-grace.hcl"
+check "scrapjack with a short healthy_deadline is rejected" game_boot_rejected "$TMP/game-healthy.hcl"
+check "scrapjack with a short progress_deadline is rejected" game_boot_rejected "$TMP/game-progress.hcl"
+check "scrapjack with a group service is rejected" game_boot_rejected "$TMP/game-group.hcl"
 
 # Body of a workflow step's `run: |` block, dedented.
 workflow_step_script() {

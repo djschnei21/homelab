@@ -3,7 +3,7 @@ job "tailscale-proxy" {
   namespace   = "default"
 
   meta {
-    version = "2026-12-30-v1"
+    version = "2026-12-31-v1"
   }
 
   group "proxy" {
@@ -91,6 +91,69 @@ def site(name, upstream):
 }}
 '''
 
+# The game site is shared with guests, so it gets tighter limits than the
+# others. Caddy applies only the first matching servers block, so this one
+# comes first and repeats the protocols. No write timeout: it would cut off
+# large downloads.
+GAME_SERVER = """  servers tailscale/scrapjack:443 {
+    protocols h1 h2
+    max_header_size 16KiB
+    timeouts {
+      read_header 10s
+      read_body 15s
+      idle 2m
+    }
+  }
+"""
+
+# /healthz is for Nomad's direct check. Caddy replaces X-Forwarded-For by
+# default. X-Real-IP is overwritten and other client address headers are
+# dropped. Each default response header has its own line, because one block
+# would apply them only when all are missing. The timeouts end once response
+# headers arrive, so WebSockets stay open. stream_close_delay keeps matches
+# connected when a move of another site reloads Caddy.
+GAME_SITE = """https://scrapjack.TAILNET {
+  bind tailscale/scrapjack
+
+  @health path /healthz /healthz/*
+  handle @health {
+    respond 404
+  }
+
+  request_body {
+    max_size 64KiB
+  }
+
+  header {
+    -Server
+    -X-Powered-By
+  }
+  header ?X-Content-Type-Options nosniff
+  header ?Referrer-Policy same-origin
+  header ?X-Frame-Options SAMEORIGIN
+
+  reverse_proxy UPSTREAM {
+    header_up X-Real-IP {remote_host}
+    header_up -Forwarded
+    header_up -X-Client-IP
+    header_up -X-Cluster-Client-IP
+    header_up -True-Client-IP
+    header_up -CF-Connecting-IP
+    header_up -Fastly-Client-IP
+    header_up -X-SJ-Proxy
+    header_up -Tailscale-*
+    stream_close_delay 1h
+    transport http {
+      dial_timeout 3s
+      response_header_timeout 30s
+    }
+  }
+}
+"""
+
+def game_site(upstream):
+    return GAME_SITE.replace("TAILNET", TAILNET).replace("UPSTREAM", upstream)
+
 def render():
     grafana = svc("grafana")
     prometheus = svc("prometheus")
@@ -98,10 +161,10 @@ def render():
     alby = svc("albyhub", "bitcoin")
     electrs = svc("electrs-rpc", "bitcoin")
     game = game_svc()
-    game_site = "\n" + site("scrapjack", f"{game[0]}:{game[1]}") if game else ""
+    extra = "\n" + game_site(f"{game[0]}:{game[1]}") if game else ""
     caddy = f'''{{
   auto_https disable_redirects
-  servers {{
+{GAME_SERVER}  servers {{
     protocols h1 h2
   }}
   tailscale {{
@@ -143,7 +206,7 @@ def render():
 {site("prometheus", f"{prometheus[0]}:{prometheus[1]}")}
 {site("mempool", f"{mempool[0]}:{mempool[1]}")}
 {site("alby", f"{alby[0]}:{alby[1]}")}
-{game_site}'''
+{extra}'''
     electrs_env = f"ELECTRS_HOST={electrs[0]}\nELECTRS_PORT={electrs[1]}\n"
     return caddy, electrs_env
 
