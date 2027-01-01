@@ -163,3 +163,13 @@
   changed_when: false
   tags:
     - iscsi_readahead
+
+# A bootstrap run may have no Nomad token, so the role restarts Nomad
+# without asking the API.
+- name: Apply the sj_firewall role
+  ansible.builtin.import_role:
+    name: sj_firewall
+  vars:
+    sj_firewall_check_api: false
+  tags:
+    - sj_firewall

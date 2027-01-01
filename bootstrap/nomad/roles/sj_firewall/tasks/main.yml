@@ -1,0 +1,183 @@
+---
+# Installs the sj-game and sj-tunnel container networks and their firewall,
+# then restarts Nomad when it has to pick up a change. Run it on a drained
+# client or on a new one.
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name:
+      - nftables
+      - iptables
+      - iproute2
+      - util-linux
+      - python3
+    state: present
+
+# Nomad requires the firewall, so rules that fail to load would keep it
+# down after the next boot. Test the new files before they replace the old.
+- name: Test the new firewall files
+  block:
+    - name: Create a staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: sj-firewall-
+      register: sj_firewall_stage
+      changed_when: false
+
+    - name: Stage the new firewall files
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ sj_firewall_stage.path }}/{{ item }}"
+        mode: "0600"
+      loop:
+        - config.json
+        - ruleset.nft
+        - sj-firewall
+      changed_when: false
+
+    - name: Check that the new rules would load
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, "{{ sj_firewall_stage.path }}/sj-firewall", check]
+      environment:
+        SJ_FIREWALL_CONF: "{{ sj_firewall_stage.path }}"
+      changed_when: false
+  always:
+    - name: Remove the staging directory
+      ansible.builtin.file:
+        path: "{{ sj_firewall_stage.path }}"
+        state: absent
+      when: sj_firewall_stage.path is defined
+      changed_when: false
+  when: not ansible_check_mode
+
+- name: Create the firewall directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ sj_firewall_conf_dir }}"
+    - /etc/systemd/system/nomad.service.d
+
+- name: Install the firewall settings and rules
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ sj_firewall_conf_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - config.json
+    - ruleset.nft
+  register: sj_firewall_conf
+
+- name: Install the firewall program
+  ansible.builtin.copy:
+    src: sj-firewall
+    dest: "{{ sj_firewall_bin }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: sj_firewall_prog
+
+# The last CNI plugin of both networks. It refuses to attach a container
+# while the rules are not loaded.
+- name: Link the CNI guard plugin
+  ansible.builtin.file:
+    src: "{{ sj_firewall_bin }}"
+    dest: "{{ sj_firewall_cni_bin }}/sj-guard"
+    state: link
+
+- name: Install the firewall units
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: sj-firewall.service, dest: sj-firewall.service }
+    - { src: sj-firewall-feed.service, dest: sj-firewall-feed.service }
+    - { src: nomad-sj-firewall.conf, dest: nomad.service.d/sj-firewall.conf }
+  loop_control:
+    label: "{{ item.dest }}"
+  register: sj_firewall_units
+
+- name: Enable and start the firewall
+  ansible.builtin.systemd_service:
+    name: sj-firewall.service
+    daemon_reload: "{{ sj_firewall_units is changed }}"
+    enabled: true
+    state: started
+
+# Swaps the rules in one step and keeps the loaded entries. Restarting the
+# unit would also restart Nomad, which requires it.
+- name: Load the current firewall rules
+  ansible.builtin.command:
+    argv: ["{{ sj_firewall_bin }}", up]
+  changed_when: sj_firewall_conf is changed or sj_firewall_prog is changed
+
+- name: Enable and start the firewall feed
+  ansible.builtin.systemd_service:
+    name: sj-firewall-feed.service
+    enabled: true
+    state: "{{ 'restarted' if (sj_firewall_conf is changed or sj_firewall_prog is changed or sj_firewall_units is changed) else 'started' }}"
+
+- name: Check that the firewall is loaded
+  ansible.builtin.command:
+    argv: ["{{ sj_firewall_bin }}", status]
+  changed_when: false
+
+- name: Write the Nomad client configuration
+  ansible.builtin.template:
+    src: "{{ sj_firewall_nomad_template }}"
+    dest: "{{ sj_firewall_nomad_config }}"
+    owner: nomad
+    group: nomad
+  register: sj_firewall_client
+
+- name: Restart Nomad without checking its API
+  ansible.builtin.systemd_service:
+    name: nomad
+    state: restarted
+  when:
+    - not sj_firewall_check_api | bool
+    - sj_firewall_client is changed or sj_firewall_conf is changed or sj_firewall_prog is changed
+
+- name: Make sure Nomad offers the networks
+  when: sj_firewall_check_api | bool
+  block:
+    - name: Read the networks Nomad offers
+      ansible.builtin.command: nomad node status -self -json
+      register: sj_firewall_node
+      changed_when: false
+      failed_when: false
+
+    - name: Find the networks Nomad is missing
+      ansible.builtin.set_fact:
+        sj_firewall_missing: >-
+          {{ sj_firewall_networks | difference(
+               (((sj_firewall_node.stdout | from_json).NodeResources.Networks or [])
+                if sj_firewall_node.rc == 0 else []) | map(attribute='Mode') | list) }}
+
+    # Nomad reads CNI networks only when it starts.
+    - name: Restart Nomad to pick up the networks
+      ansible.builtin.systemd_service:
+        name: nomad
+        state: restarted
+      when: sj_firewall_client is changed or sj_firewall_missing | length > 0
+
+    - name: Wait until Nomad offers the networks
+      ansible.builtin.command: nomad node status -self -json
+      register: sj_firewall_after
+      until: >-
+        sj_firewall_after.rc == 0 and
+        (sj_firewall_after.stdout | from_json).Status == 'ready' and
+        (sj_firewall_networks | difference(
+          ((sj_firewall_after.stdout | from_json).NodeResources.Networks or [])
+          | map(attribute='Mode') | list)) | length == 0
+      retries: 60
+      delay: 5
+      changed_when: false

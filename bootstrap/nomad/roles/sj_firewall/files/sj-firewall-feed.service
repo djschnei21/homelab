@@ -1,0 +1,19 @@
+[Unit]
+Description=Feed for the Scrapjack firewall
+Requires=sj-firewall.service
+After=sj-firewall.service docker.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/sbin/sj-firewall watch
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectControlGroups=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+---
+# Networks, ports, resolvers and Cloudflare endpoints are in files/config.json.
+sj_firewall_conf_dir: /etc/sj-firewall
+sj_firewall_bin: /usr/local/sbin/sj-firewall
+sj_firewall_cni_bin: /opt/cni/bin
+sj_firewall_nomad_config: /etc/nomad.d/client.hcl
+# The client template of the nomad_client role. The weekly patch renders it
+# from here, because that playbook does not run nomad_client.
+sj_firewall_nomad_template: "{{ role_path }}/../nomad_client/templates/client.hcl.j2"
+sj_firewall_networks: [cni/sj-game, cni/sj-tunnel]
+# false: restart Nomad when files changed and skip the checks through its API.
+sj_firewall_check_api: true

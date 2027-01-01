@@ -1,0 +1,737 @@
+#!/usr/bin/python3 -I
+"""Firewall for the sj-game and sj-tunnel container networks.
+
+  sj-firewall up       load the rules, then offer the networks to Nomad
+  sj-firewall watch    follow the feed of the sj-firewall job
+  sj-firewall once     read the feed one time
+  sj-firewall status   show the loaded entries and drop counters
+  sj-firewall render   print the ruleset without loading it
+  sj-firewall check    test that the settings and rules would load
+
+Run as sj-guard, it is the last CNI plugin of both networks and refuses to
+attach a container while the rules are missing.
+"""
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import socket
+import stat
+import struct
+import string
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+CONF_DIR = os.environ.get("SJ_FIREWALL_CONF", "/etc/sj-firewall")
+RUN_DIR = os.environ.get("SJ_FIREWALL_RUN", "/run/sj-firewall")
+CNI_DIR = os.environ.get("SJ_FIREWALL_CNI", "/opt/cni/config")
+# Owner the feed file must have. Nomad renders templates as root.
+FEED_OWNER = int(os.environ.get("SJ_FIREWALL_FEED_OWNER", "0"))
+
+# Nomad may call CNI plugins with a short PATH.
+os.environ["PATH"] = ":".join(filter(None, [os.environ.get("PATH"), "/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"]))
+
+TABLE = "inet sj_firewall"
+CHAINS = ("dns", "forward", "input", "output", "nat")
+FORWARD_CHAIN = "SJ-FORWARD"
+GUARD = "sj-guard"
+CNI_VERSION = "1.0.0"
+HEADER = "sj-firewall 1"
+KINDS = ("game", "client", "prometheus")
+
+OCTET = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+ADDR = rf"{OCTET}(?:\.{OCTET}){{3}}"
+LINE = re.compile(rf"(?:(game) ({ADDR}):([1-9][0-9]{{0,4}})|(client|prometheus) ({ADDR}))")
+IFNAME = re.compile(r"[A-Za-z0-9_-]{1,15}")
+HOSTNAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+ALLOC = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+class Rejected(Exception):
+    """The feed, or the host's state, does not allow an update."""
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def run(*argv, stdin=None, check=True):
+    r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=20)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(argv[:4])} failed: {r.stderr.strip()[:500]}")
+    return r
+
+
+# ---------------------------------------------------------------- config
+
+def load_config():
+    with open(os.path.join(CONF_DIR, "config.json")) as f:
+        c = json.load(f)
+    nets = []
+    for key in ("game", "tunnel", "nomad_bridge"):
+        n = c[key]
+        if not IFNAME.fullmatch(n["bridge"]):
+            raise ValueError(f"{key}: bad bridge name")
+        net = ipaddress.IPv4Network(n["subnet"])
+        if any(net.overlaps(o) for o in nets):
+            raise ValueError(f"{key}: subnet overlaps another")
+        nets.append(net)
+        n["gateway"] = str(net.network_address + 1)
+    for key in ("resolvers", "edge"):
+        if not c[key]:
+            raise ValueError(f"{key} is empty")
+        c[key] = [str(ipaddress.IPv4Address(a)) for a in c[key]]
+        if not all(ipaddress.IPv4Address(a).is_global for a in c[key]):
+            raise ValueError(f"{key} holds a private address")
+    b = c["bootstrap"]
+    if not HOSTNAME.fullmatch(b["host"]):
+        raise ValueError("bootstrap: bad host name")
+    ranges = [ipaddress.IPv4Network(n) for n in b["ranges"]]
+    if not ranges or not all(n.is_global for n in ranges):
+        raise ValueError("bootstrap: ranges must be public networks")
+    for key in ("refresh_seconds", "retry_seconds", "keep_seconds", "timeout_seconds", "max"):
+        if type(b[key]) is not int or b[key] < 1:
+            raise ValueError(f"bootstrap: bad {key}")
+    for port in (c["game"]["port"], c["tunnel"]["port"], c["edge_port"], b["port"], *c["dynamic_ports"]):
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError(f"bad port {port!r}")
+    c["lan_subnets"] = [str(ipaddress.IPv4Network(s)) for s in c["lan_subnets"]]
+    return c
+
+
+def ours(c):
+    return (c["game"], c["tunnel"])
+
+
+# ---------------------------------------------------------------- rendering
+
+def ruleset(c):
+    with open(os.path.join(CONF_DIR, "ruleset.nft")) as f:
+        return string.Template(f.read()).substitute(
+            game_br=c["game"]["bridge"], game_net=c["game"]["subnet"],
+            game_gw=c["game"]["gateway"], game_port=c["game"]["port"],
+            tunnel_br=c["tunnel"]["bridge"], tunnel_net=c["tunnel"]["subnet"],
+            tunnel_gw=c["tunnel"]["gateway"], tunnel_port=c["tunnel"]["port"],
+            nomad_br=c["nomad_bridge"]["bridge"], nomad_net=c["nomad_bridge"]["subnet"],
+            edge=", ".join(c["edge"]), edge_port=c["edge_port"], bootstrap_port=c["bootstrap"]["port"],
+            resolvers=", ".join(c["resolvers"]), resolver=c["resolvers"][0],
+        )
+    return text
+
+
+def cni_config(c, key):
+    n = c[key]
+    bridge = {
+        "type": "bridge",
+        "bridge": n["bridge"],
+        # The game reads its gateway from the default route.
+        "isDefaultGateway": True,
+        "forceAddress": True,
+        # The ruleset does the address translation.
+        "ipMasq": False,
+        # Leases end with a reboot, as the containers do. A lease left over
+        # from before would keep Nomad from restoring that allocation.
+        "ipam": {"type": "host-local", "dataDir": os.path.join(RUN_DIR, "leases"),
+                 "ranges": [[{"subnet": n["subnet"], "gateway": n["gateway"]}]]},
+    }
+    if key == "tunnel":
+        bridge["dns"] = {"nameservers": c["resolvers"]}
+    return {
+        "cniVersion": CNI_VERSION,
+        "name": n["bridge"],
+        "plugins": [
+            bridge,
+            {"type": "portmap", "capabilities": {"portMappings": True}, "snat": False},
+            {"type": GUARD},
+        ],
+    }
+
+
+def set_commands(sets):
+    out = []
+    for name, items in sets.items():
+        out.append(f"flush set {TABLE} {name}\n")
+        if items:
+            out.append(f"add element {TABLE} {name} {{ {', '.join(items)} }}\n")
+    return "".join(out)
+
+
+# ---------------------------------------------------------------- feed
+
+def parse_feed(c, text, lan):
+    """Entries of a feed. Any bad line rejects the whole feed."""
+    limits = c["limits"]
+    if len(text) > limits["bytes"]:
+        raise Rejected("feed is too large")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if len(lines) < 2 or lines[0] != HEADER or lines[-1] != "end":
+        raise Rejected("feed is incomplete")
+    low, high = c["dynamic_ports"]
+    found = {k: [] for k in KINDS}
+    for i, line in enumerate(lines[1:-1], 2):
+        m = LINE.fullmatch(line)
+        if not m:
+            raise Rejected(f"line {i} is malformed")
+        kind, addr = (m[1], m[2]) if m[1] else (m[4], m[5])
+        ip = ipaddress.IPv4Address(addr)
+        if not any(ip in net and ip not in (net.network_address, net.broadcast_address) for net in lan):
+            raise Rejected(f"line {i}: {kind} address is outside the local subnet")
+        entry = addr
+        if kind == "game":
+            port = int(m[3])
+            if not low <= port <= high:
+                raise Rejected(f"line {i}: game port is outside {low}-{high}")
+            entry = f"{addr}:{port}"
+        if entry not in found[kind]:
+            found[kind].append(entry)
+        if len(found[kind]) > limits[kind]:
+            raise Rejected(f"more than {limits[kind]} {kind} entries")
+    return {k: sorted(v) for k, v in found.items()}
+
+
+def merge(new, old):
+    """Clients and Prometheus keep their last entries while none is listed."""
+    return {k: new[k] if new[k] or k == "game" else old.get(k, []) for k in KINDS}
+
+
+def to_sets(c, entries, mine):
+    local = [f'"{c["nomad_bridge"]["bridge"]}"']
+    return {
+        "games": [e.replace(":", " . ") for e in entries["game"]],
+        "clients": entries["client"],
+        "prometheus": entries["prometheus"],
+        "game_local": local if mine & set(entries["client"]) else [],
+        "tunnel_local": local if mine & set(entries["prometheus"]) else [],
+    }
+
+
+def local_network(c):
+    """(subnets, own addresses) of the interface that holds the default route."""
+    routes = json.loads(run("ip", "-j", "-4", "route", "show", "default").stdout or "[]")
+    devs = {r["dev"] for r in routes if r.get("dev")}
+    nets, mine = [], set()
+    for link in json.loads(run("ip", "-j", "-4", "addr", "show").stdout or "[]"):
+        if link.get("ifname") not in devs:
+            continue
+        for a in link.get("addr_info", []):
+            iface = ipaddress.IPv4Interface(f"{a['local']}/{a['prefixlen']}")
+            mine.add(str(iface.ip))
+            if iface.network.prefixlen < 32:
+                nets.append(iface.network)
+    if c["lan_subnets"]:
+        nets = [ipaddress.IPv4Network(s) for s in c["lan_subnets"]]
+    if not nets:
+        raise Rejected("no local subnet found")
+    return nets, mine
+
+
+def read_feed(c, alloc):
+    """The feed file of one allocation, opened without following links."""
+    feed = c["feed"]
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(feed["alloc_dir"], flags | os.O_DIRECTORY)
+    try:
+        for part in (alloc, feed["task"], "local"):
+            nxt = os.open(part, flags | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        f = os.open(feed["file"], flags | os.O_NONBLOCK, dir_fd=fd)
+    finally:
+        os.close(fd)
+    with os.fdopen(f, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != FEED_OWNER or st.st_mode & 0o022:
+            raise Rejected("feed is not a file written by Nomad")
+        data = fh.read(c["limits"]["bytes"] + 1)
+    try:
+        return data.decode("ascii")
+    except UnicodeDecodeError:
+        raise Rejected("feed is not text") from None
+
+
+class Finder:
+    """Finds the running allocation of the feed job through Docker."""
+
+    def __init__(self, c):
+        f = c["feed"]
+        self.want = {
+            "NOMAD_NAMESPACE": f["namespace"], "NOMAD_JOB_ID": f["job"],
+            "NOMAD_GROUP_NAME": f["group"], "NOMAD_TASK_NAME": f["task"],
+        }
+        self.prefix = f["task"] + "-"
+        self.known = {}
+
+    def find(self):
+        out = run("docker", "ps", "--no-trunc", "--filter", "label=com.hashicorp.nomad.alloc_id",
+                  "--format", "{{.ID}} {{.Names}}").stdout
+        seen = {}
+        for row in out.splitlines():
+            cid, _, name = row.partition(" ")
+            if not name.startswith(self.prefix):
+                continue
+            seen[cid] = self.known[cid] if cid in self.known else self.inspect(cid)
+        self.known = seen
+        hits = [a for a in seen.values() if a]
+        if len(hits) > 1:
+            raise Rejected("more than one feed allocation is running")
+        return hits[0] if hits else None
+
+    def inspect(self, cid):
+        r = run("docker", "inspect", "--format",
+                '{{index .Config.Labels "com.hashicorp.nomad.alloc_id"}}\n{{json .Config.Env}}', cid, check=False)
+        if r.returncode != 0:
+            return None
+        alloc, _, env = r.stdout.strip().partition("\n")
+        env = dict(e.split("=", 1) for e in json.loads(env) or [] if "=" in e)
+        if not ALLOC.fullmatch(alloc) or env.get("NOMAD_ALLOC_ID") != alloc:
+            return None
+        return alloc if all(env.get(k) == v for k, v in self.want.items()) else None
+
+
+# ---------------------------------------------------------------- bootstrap API
+
+def skip_name(msg, i):
+    while True:
+        n = msg[i]
+        if n >= 0xC0:
+            return i + 2
+        if n == 0:
+            return i + 1
+        if n > 63:
+            raise ValueError("bad DNS name")
+        i += n + 1
+
+
+def dns_answers(msg, qid):
+    """IPv4 addresses in a DNS reply, or None when it was truncated."""
+    try:
+        rid, flags, qd, an = struct.unpack_from("!HHHH", msg)
+        if rid != qid or not flags & 0x8000:
+            raise Rejected("stray DNS reply")
+        if flags & 0x0200:
+            return None
+        if flags & 0x000F:
+            raise Rejected(f"DNS error {flags & 0x000F}")
+        i = 12
+        for _ in range(qd):
+            i = skip_name(msg, i) + 4
+        found = []
+        for _ in range(an):
+            i = skip_name(msg, i)
+            rtype, rclass, _, size = struct.unpack_from("!HHIH", msg, i)
+            i += 10
+            if i + size > len(msg):
+                raise Rejected("short DNS reply")
+            if rtype == 1 and rclass == 1 and size == 4:
+                found.append(socket.inet_ntoa(msg[i:i + 4]))
+            i += size
+        return found
+    except (IndexError, struct.error, ValueError):
+        raise Rejected("malformed DNS reply") from None
+
+
+def recv_all(sock, n):
+    data = b""
+    while len(data) < n:
+        part = sock.recv(n - len(data))
+        if not part:
+            raise Rejected("short DNS reply")
+        data += part
+    return data
+
+
+def resolve(name, server, timeout):
+    """Asks one resolver directly, past the host's own DNS settings."""
+    qid = int.from_bytes(os.urandom(2), "big")
+    q = struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0)
+    q += b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0" + struct.pack("!HH", 1, 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(timeout)
+        s.connect((server, 53))
+        s.send(q)
+        found = dns_answers(s.recv(4096), qid)
+    if found is None:
+        with socket.create_connection((server, 53), timeout) as s:
+            s.sendall(struct.pack("!H", len(q)) + q)
+            found = dns_answers(recv_all(s, struct.unpack("!H", recv_all(s, 2))[0]), qid)
+    if not found:
+        raise Rejected("no address in the DNS reply")
+    return found
+
+
+def in_ranges(c, addrs):
+    ranges = [ipaddress.IPv4Network(n) for n in c["bootstrap"]["ranges"]]
+    return [a for a in addrs if any(ipaddress.IPv4Address(a) in n for n in ranges)]
+
+
+def lookup(c):
+    b = c["bootstrap"]
+    why = "no resolver"
+    for server in c["resolvers"]:
+        try:
+            good = in_ranges(c, resolve(b["host"], server, b["timeout_seconds"]))
+        except (Rejected, OSError) as e:
+            why = str(e)
+            continue
+        if good:
+            return sorted(set(good))[:b["max"]]
+        why = "no address inside Cloudflare's ranges"
+    raise Rejected(why)
+
+
+def remember(c, seen, fresh, now):
+    """Keeps addresses seen lately, so that an answer a container still
+    holds keeps working after the addresses change."""
+    b = c["bootstrap"]
+    out = {a: now for a in fresh}
+    for a, t in sorted(seen.items(), key=lambda x: -x[1]):
+        if a not in out and len(out) < b["max"] and now - t < b["keep_seconds"]:
+            out[a] = t
+    return out
+
+
+# ---------------------------------------------------------------- host state
+
+def write_atomic(path, text, mode=0o644):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".sj-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+class Lock:
+    def __enter__(self):
+        os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)
+        self.f = open(os.path.join(RUN_DIR, "lock"), "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+
+    def __exit__(self, *_):
+        self.f.close()
+
+
+def saved():
+    """Last good entries of this boot, or empty ones."""
+    try:
+        with open(os.path.join(RUN_DIR, "state.json")) as f:
+            s = json.load(f)
+        return {k: list(s[k]) for k in KINDS}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {k: [] for k in KINDS}
+
+
+def saved_bootstrap(c):
+    """{address: time last seen} from earlier lookups of this boot."""
+    try:
+        with open(os.path.join(RUN_DIR, "bootstrap.json")) as f:
+            seen = {str(a): float(t) for a, t in json.load(f).items()}
+        return {a: seen[a] for a in in_ranges(c, seen)}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def bootstrap_commands(seen):
+    return set_commands({"bootstrap": sorted(seen)})
+
+
+def loaded():
+    r = run("nft", "list", "chains", "inet", check=False)
+    if r.returncode != 0:
+        return False
+    m = re.search(rf"^table {TABLE} \{{\n(.*?)^\}}", r.stdout, re.M | re.S)
+    return bool(m) and all(re.search(rf"^\s*chain {ch} \{{", m[1], re.M) for ch in CHAINS)
+
+
+def applied():
+    try:
+        with open(os.path.join(RUN_DIR, "applied.nft")) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def apply(commands, prefix=""):
+    run("nft", "-f", "-", stdin=prefix + commands)
+    write_atomic(os.path.join(RUN_DIR, "applied.nft"), commands)
+
+
+def load(c):
+    try:
+        _, mine = local_network(c)
+    except (Rejected, RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        mine = set()
+    # No lookup here: startup must not wait for DNS.
+    apply(set_commands(to_sets(c, saved(), mine)), ruleset(c) + bootstrap_commands(saved_bootstrap(c)))
+
+
+def check(c):
+    """Has nftables test the rules with every set filled, loading nothing."""
+    sample = {"game": ["192.0.2.1:20000"], "client": ["192.0.2.1"], "prometheus": ["192.0.2.1"]}
+    first = str(ipaddress.IPv4Network(c["bootstrap"]["ranges"][0]).network_address)
+    run("nft", "-c", "-f", "-", stdin=ruleset(c) + set_commands(to_sets(c, sample, {"192.0.2.1"}))
+        + bootstrap_commands([first]))
+    for key in ("game", "tunnel"):
+        cni_config(c, key)
+
+
+def ensure_forward(c):
+    """Docker drops forwarded traffic by default. The ruleset decides for
+    these bridges, so iptables lets their traffic pass."""
+    ipt = ("iptables", "-w", "5")
+    if run(*ipt, "-S", FORWARD_CHAIN, check=False).returncode != 0:
+        run(*ipt, "-N", FORWARD_CHAIN, check=False)
+    for n in ours(c):
+        for rule in (("-i", n["bridge"], "-s", n["subnet"]), ("-o", n["bridge"], "-d", n["subnet"])):
+            if run(*ipt, "-C", FORWARD_CHAIN, *rule, "-j", "ACCEPT", check=False).returncode != 0:
+                run(*ipt, "-A", FORWARD_CHAIN, *rule, "-j", "ACCEPT")
+    if run(*ipt, "-C", "FORWARD", "-j", FORWARD_CHAIN, check=False).returncode != 0:
+        run(*ipt, "-I", "FORWARD", "1", "-j", FORWARD_CHAIN)
+
+
+def sysctl(path, value):
+    try:
+        with open(f"/proc/sys/{path}", "w") as f:
+            f.write(value)
+    except FileNotFoundError:
+        pass
+
+
+def ensure_bridges(c):
+    """Creates the bridges ahead of CNI. After a failed attach the bridge
+    plugin can leave a bridge without a hardware address, which then fails
+    every later attach."""
+    for n in ours(c):
+        dev = n["bridge"]
+        mac = "02:5a:" + ":".join(f"{b:02x}" for b in ipaddress.IPv4Address(n["gateway"]).packed)
+        if run("ip", "link", "show", "dev", dev, check=False).returncode != 0:
+            run("ip", "link", "add", "name", dev, "address", mac, "type", "bridge")
+        elif "00:00:00:00:00:00" in run("ip", "-o", "link", "show", "dev", dev).stdout:
+            run("ip", "link", "set", "dev", dev, "address", mac)
+        sysctl(f"net/ipv6/conf/{dev}/disable_ipv6", "1")
+        prefix = n["subnet"].split("/")[1]
+        run("ip", "addr", "replace", f"{n['gateway']}/{prefix}", "dev", dev)
+        run("ip", "link", "set", "dev", dev, "up")
+
+
+def cni_path(c, key):
+    return os.path.join(CNI_DIR, f"90-{c[key]['bridge']}.conflist")
+
+
+def up(c):
+    with Lock():
+        try:
+            load(c)
+            if not loaded():
+                raise RuntimeError("the ruleset did not load")
+            ensure_forward(c)
+            ensure_bridges(c)
+        except Exception:
+            for key in ("game", "tunnel"):
+                try:
+                    os.unlink(cni_path(c, key))
+                except FileNotFoundError:
+                    pass
+            raise
+        os.makedirs(CNI_DIR, exist_ok=True)
+        for key in ("game", "tunnel"):
+            write_atomic(cni_path(c, key), json.dumps(cni_config(c, key), indent=2) + "\n")
+    log("ruleset loaded")
+
+
+# ---------------------------------------------------------------- watch
+
+class Watcher:
+    def __init__(self, c):
+        self.c = c
+        self.finder = Finder(c)
+        self.problem = None
+        self.checked = None
+
+    def note(self, problem):
+        if problem != self.problem:
+            log(f"keeping the last entries: {problem}" if problem else "following the feed")
+            self.problem = problem
+
+    def repair(self):
+        with Lock():
+            if not loaded():
+                log("ruleset missing; loading it again")
+                load(self.c)
+            ensure_forward(self.c)
+
+    def step(self):
+        now = time.monotonic()
+        if self.checked is None or now - self.checked >= self.c["check_seconds"]:
+            self.repair()
+            self.checked = now
+        alloc = self.finder.find()
+        if alloc is None:
+            raise Rejected("the feed job is not running")
+        try:
+            text = read_feed(self.c, alloc)
+        except OSError as e:
+            raise Rejected(f"cannot read the feed ({e.strerror})") from None
+        lan, mine = local_network(self.c)
+        with Lock():
+            old = saved()
+            entries = merge(parse_feed(self.c, text, lan), old)
+            commands = set_commands(to_sets(self.c, entries, mine))
+            if commands != applied():
+                apply(commands)
+                log("loaded " + ", ".join(f"{len(entries[k])} {k}" for k in KINDS))
+            if entries != old:
+                write_atomic(os.path.join(RUN_DIR, "state.json"), json.dumps(entries) + "\n")
+
+    def once(self):
+        try:
+            self.step()
+            self.note(None)
+            return True
+        except (Rejected, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
+            self.note(str(e))
+            return False
+
+
+class Bootstrap:
+    """Follows the addresses of the bootstrap API, apart from the feed."""
+
+    def __init__(self, c):
+        self.c = c
+        self.problem = None
+
+    def once(self):
+        host = self.c["bootstrap"]["host"]
+        try:
+            fresh = lookup(self.c)
+            with Lock():
+                old = saved_bootstrap(self.c)
+                seen = remember(self.c, old, fresh, time.time())
+                run("nft", "-f", "-", stdin=bootstrap_commands(seen))
+                write_atomic(os.path.join(RUN_DIR, "bootstrap.json"), json.dumps(seen) + "\n")
+            if set(seen) != set(old):
+                log(f"loaded {len(seen)} addresses of {host}")
+            problem = None
+        except Exception as e:  # A failed lookup must never stop the loader.
+            problem = str(e) or type(e).__name__
+        if problem != self.problem:
+            log(f"keeping the last addresses of {host}: {problem}" if problem else f"looking up {host} again")
+            self.problem = problem
+        return problem is None
+
+    def forever(self):
+        b = self.c["bootstrap"]
+        while True:
+            time.sleep(b["refresh_seconds"] if self.once() else b["retry_seconds"])
+
+
+def watch(c):
+    w = Watcher(c)
+    threading.Thread(target=Bootstrap(c).forever, daemon=True).start()
+    while True:
+        w.once()
+        time.sleep(c["poll_seconds"])
+
+
+def status():
+    if not loaded():
+        print("ruleset is NOT loaded")
+        return 1
+    for name in ("games", "clients", "prometheus", "game_local", "tunnel_local", "bootstrap"):
+        data = json.loads(run("nft", "-j", "list", "set", *TABLE.split(), name).stdout)
+        elems = next(x["set"] for x in data["nftables"] if "set" in x).get("elem", [])
+        shown = [":".join(map(str, e["concat"])) if isinstance(e, dict) else e for e in elems]
+        print(f"{name}: {' '.join(shown) or '-'}")
+    data = json.loads(run("nft", "-j", "list", "counters", "table", *TABLE.split()).stdout)
+    for x in data["nftables"]:
+        if "counter" in x:
+            print(f"{x['counter']['name']}: {x['counter']['packets']}")
+    return 0
+
+
+# ---------------------------------------------------------------- CNI guard
+
+def guard_fail(msg):
+    print(json.dumps({"cniVersion": CNI_VERSION, "code": 11, "msg": f"{GUARD}: {msg}"}))
+    return 1
+
+
+def guard():
+    cmd = os.environ.get("CNI_COMMAND", "")
+    if cmd == "VERSION":
+        print(json.dumps({"cniVersion": CNI_VERSION, "supportedVersions": [CNI_VERSION]}))
+        return 0
+    if cmd in ("DEL", "GC"):
+        return 0
+    if cmd not in ("ADD", "CHECK"):
+        return guard_fail(f"unknown command {cmd!r}")
+    try:
+        conf = json.load(sys.stdin)
+        c = load_config()
+        net = next((n for n in ours(c) if n["bridge"] == conf.get("name")), None)
+        if net is None:
+            return guard_fail("unknown network")
+        if not loaded():
+            return guard_fail("the firewall is not loaded")
+        ensure_forward(c)
+        result = conf["prevResult"]
+        subnet = ipaddress.IPv4Network(net["subnet"])
+        ips = result.get("ips") or []
+        if not ips or any(ipaddress.ip_interface(i["address"]).ip not in subnet for i in ips):
+            return guard_fail("unexpected container address")
+        sysctl(f"net/ipv6/conf/{net['bridge']}/disable_ipv6", "1")
+        ports = f"/sys/class/net/{net['bridge']}/brif"
+        for dev in os.listdir(ports) if os.path.isdir(ports) else []:
+            sysctl(f"net/ipv6/conf/{dev}/disable_ipv6", "1")
+            # Containers on one bridge cannot reach each other directly.
+            r = run("bridge", "link", "set", "dev", dev, "isolated", "on", check=False)
+            if r.returncode != 0 and os.path.exists(f"{ports}/{dev}"):
+                return guard_fail(f"cannot isolate {dev}: {r.stderr.strip()}")
+        netns = os.environ.get("CNI_NETNS", "")
+        if netns and os.path.isdir("/proc/sys/net/ipv6"):
+            run("nsenter", f"--net={netns}", "--", "sh", "-c",
+                "for f in all default; do echo 1 > /proc/sys/net/ipv6/conf/$f/disable_ipv6; done")
+        if cmd == "ADD":
+            print(json.dumps(result))
+        return 0
+    except Exception as e:  # Any doubt keeps the container off the network.
+        return guard_fail(str(e))
+
+
+def main(argv):
+    if os.path.basename(argv[0]) == GUARD:
+        return guard()
+    cmd = argv[1] if len(argv) == 2 else ""
+    try:
+        if cmd == "status":
+            return status()
+        if cmd == "up":
+            up(load_config())
+        elif cmd == "watch":
+            watch(load_config())
+        elif cmd == "once":
+            return 0 if Watcher(load_config()).once() else 1
+        elif cmd == "check":
+            check(load_config())
+        elif cmd == "render":
+            print(ruleset(load_config()), end="")
+        else:
+            log("usage: sj-firewall up|watch|once|status|render|check")
+            return 2
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as e:
+        log(f"sj-firewall: {e}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
