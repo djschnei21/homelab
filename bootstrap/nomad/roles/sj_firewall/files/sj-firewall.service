@@ -1,0 +1,14 @@
+[Unit]
+Description=Firewall for the Scrapjack container networks
+After=local-fs.target nftables.service
+Before=docker.service nomad.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/sj-firewall up
+ExecReload=/usr/local/sbin/sj-firewall up
+# Stopping this unit leaves the rules loaded.
+
+[Install]
+WantedBy=multi-user.target

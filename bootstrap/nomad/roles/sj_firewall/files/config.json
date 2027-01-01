@@ -1,0 +1,29 @@
+{
+  "game": {"bridge": "sj-game", "subnet": "172.26.80.0/24", "port": 8080},
+  "tunnel": {"bridge": "sj-tunnel", "subnet": "172.26.81.0/24", "port": 2000},
+  "nomad_bridge": {"bridge": "nomad", "subnet": "172.26.64.0/20"},
+
+  "lan_subnets": [],
+  "dynamic_ports": [20000, 32000],
+
+  "resolvers": ["1.1.1.1", "1.0.0.1"],
+  "edge_port": 7844,
+  "edge": [
+    "198.41.192.7", "198.41.192.27", "198.41.192.37", "198.41.192.47", "198.41.192.57",
+    "198.41.192.67", "198.41.192.77", "198.41.192.107", "198.41.192.167", "198.41.192.227",
+    "198.41.200.13", "198.41.200.23", "198.41.200.33", "198.41.200.43", "198.41.200.53",
+    "198.41.200.63", "198.41.200.73", "198.41.200.113", "198.41.200.193", "198.41.200.233"
+  ],
+
+  "feed": {
+    "namespace": "default",
+    "job": "sj-firewall",
+    "group": "feed",
+    "task": "feed",
+    "file": "sj-firewall.feed",
+    "alloc_dir": "/opt/nomad/data/alloc"
+  },
+  "limits": {"bytes": 8192, "game": 16, "client": 16, "prometheus": 4},
+  "poll_seconds": 1,
+  "check_seconds": 10
+}

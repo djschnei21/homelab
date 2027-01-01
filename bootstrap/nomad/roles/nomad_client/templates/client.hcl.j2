@@ -6,6 +6,8 @@ client {
   # The 30s default caps every task kill_timeout, and bitcoind needs minutes
   # to flush.
   max_kill_timeout = "20m"
+  # Where sj-firewall puts the sj-game and sj-tunnel networks.
+  cni_config_dir = "/opt/cni/config"
   servers = {{ groups['nomad_servers'] | map('extract', hostvars, ['ansible_host']) | list | to_json }}
   options {
     "docker.privileged.enabled" = "true"
@@ -22,4 +24,12 @@ telemetry {
   publish_allocation_metrics = true
   publish_node_metrics       = true
   prometheus_metrics         = true
+}
+
+# Keep retrying while the Nomad server is away. The default gives up after
+# about five minutes and stops every task that has a template.
+template {
+  nomad_retry {
+    attempts = 0
+  }
 }

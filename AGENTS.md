@@ -296,3 +296,27 @@ nomad job scale -namespace=default tailscale-proxy proxy 0
 Do not upgrade TrueNAS to 26 until democratic-csi ships WebSocket (JSON-RPC)
 support. v1.9.5 is REST-only, and TrueNAS 25.10 REST needs the FULL_ADMIN
 `nomad-csi` key.
+
+## Scrapjack network isolation
+
+The `sj_firewall` Ansible role gives each client two container networks,
+`cni/sj-game` (container port 8080) and `cni/sj-tunnel` (metrics on 2000),
+and an nftables table `inet sj_firewall` that loads before Nomad starts.
+Game servers accept connections only from the clients and open them only to
+other game servers. The tunnel reaches only game servers, Cloudflare's
+tunnel endpoints on port 7844 and public DNS. Only Prometheus reaches its
+metrics. Everything else is dropped. A caller on the same client arrives
+from the bridge gateway.
+
+The `sj-firewall` system job renders the current addresses from discovery.
+`sj-firewall-feed.service` on the host checks them and loads them. A bad or
+missing feed keeps the last good entries. Subnets, resolvers and Cloudflare
+endpoints are in `bootstrap/nomad/roles/sj_firewall/files/config.json`.
+
+The weekly patch applies the role to each drained client. The same role
+sets unlimited template retries in `client.hcl`.
+
+```bash
+sudo sj-firewall status
+journalctl -u sj-firewall-feed
+```

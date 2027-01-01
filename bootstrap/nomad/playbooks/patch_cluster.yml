@@ -131,6 +131,11 @@
           delay: 10
           changed_when: false
 
+        # Still drained: this may restart Nomad.
+        - name: Apply the Scrapjack networks and firewall
+          ansible.builtin.import_role:
+            name: ../roles/sj_firewall
+
         - name: Disable drain (make node eligible)
           command: nomad node drain -disable -yes -self
 
