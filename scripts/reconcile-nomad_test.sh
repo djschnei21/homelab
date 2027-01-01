@@ -165,7 +165,6 @@ write_job() {
 }
 
 cd "$ROOT"
-check "bitcoin namespace from file" assert_eq "$(namespace_for nomad_jobs/bitcoin/bitcoin-stack.nomad.hcl)" "bitcoin"
 check "observability namespace from file" assert_eq "$(namespace_for nomad_jobs/observability/prometheus.nomad.hcl)" "default"
 check "node-exporter namespace from file" assert_eq "$(namespace_for nomad_jobs/observability/node-exporter.nomad.hcl)" "default"
 check "plugins directory default" assert_eq "$(namespace_for nomad_jobs/plugins/democratic-csi-iscsi-nodes.nomad.hcl)" "default"
@@ -173,7 +172,7 @@ check "plugins controller directory default" assert_eq "$(namespace_for nomad_jo
 check "scrapjack directory default" assert_eq "$(namespace_for nomad_jobs/scrapjack/scrapjack.nomad.hcl)" "default"
 check "tailscale directory default" assert_eq "$(namespace_for nomad_jobs/tailscale/tailscale-proxy.nomad.hcl)" "default"
 
-write_job "nomad_jobs/bitcoin/override.nomad.hcl" 'job "override" {
+write_job "nomad_jobs/tailscale/override.nomad.hcl" 'job "override" {
   namespace = "other"
   group "g" {
     task "t" {
@@ -182,11 +181,11 @@ write_job "nomad_jobs/bitcoin/override.nomad.hcl" 'job "override" {
   }
 }'
 write_job "nomad_jobs/plugins/commented.nomad.hcl" 'job "commented" {
-  # namespace = "bitcoin"
+  # namespace = "other"
   group "g" {}
 }'
 cd "$TMP/tree"
-check "file namespace wins" assert_eq "$(namespace_for nomad_jobs/bitcoin/override.nomad.hcl)" "other"
+check "file namespace wins" assert_eq "$(namespace_for nomad_jobs/tailscale/override.nomad.hcl)" "other"
 check "commented namespace ignored" assert_eq "$(namespace_for nomad_jobs/plugins/commented.nomad.hcl)" "default"
 
 plan_of() {
@@ -270,8 +269,8 @@ rm -rf "$TMP/tree/nomad_jobs"
 : >"$CALLS"
 write_job "nomad_jobs/observability/noop.nomad.hcl" 'job "noop" { group "g" {} }'
 write_job "nomad_jobs/observability/inplace.nomad.hcl" 'job "inplace" { group "g" {} }'
-write_job "nomad_jobs/bitcoin/replace.nomad.hcl" 'job "replace" {
-  namespace = "bitcoin"
+write_job "nomad_jobs/tailscale/replace.nomad.hcl" 'job "replace" {
+  namespace = "other"
   group "g" {}
 }'
 RECONCILE_ROOT="$TMP/tree"
@@ -282,10 +281,10 @@ main_rc=$?
 set -e
 check "mixed plans exit 0" assert_eq "$main_rc" "0"
 check "noop was planned" grep -q "job plan -no-color -namespace=default nomad_jobs/observability/noop.nomad.hcl" "$CALLS"
-check "replace plan uses bitcoin namespace" grep -q "job plan -no-color -namespace=bitcoin nomad_jobs/bitcoin/replace.nomad.hcl" "$CALLS"
+check "replace plan uses the file namespace" grep -q "job plan -no-color -namespace=other nomad_jobs/tailscale/replace.nomad.hcl" "$CALLS"
 check "noop was not submitted" bash -c "! grep -q 'job run .*noop.nomad.hcl' '$CALLS'"
 check "in-place submitted with check index" grep -q "job run -check-index 9 -namespace=default -no-color nomad_jobs/observability/inplace.nomad.hcl" "$CALLS"
-check "create/destroy submitted with check index" grep -q "job run -check-index 11 -namespace=bitcoin -no-color nomad_jobs/bitcoin/replace.nomad.hcl" "$CALLS"
+check "create/destroy submitted with check index" grep -q "job run -check-index 11 -namespace=other -no-color nomad_jobs/tailscale/replace.nomad.hcl" "$CALLS"
 check "run did not pass detach" bash -c "! grep -q -- '-detach' '$CALLS'"
 
 : >"$CALLS"
@@ -608,7 +607,7 @@ nomad_vars_use_task_paths() {
 
 mapfile -t JOB_FILES < <(find "$ROOT/nomad_jobs" -name '*.nomad.hcl' | sort)
 check "every nomadVar reads its own task path" nomad_vars_use_task_paths "${JOB_FILES[@]}"
-write_job "nomad_jobs/bitcoin/shared.nomad.hcl" 'job "shared" {
+write_job "nomad_jobs/tailscale/shared.nomad.hcl" 'job "shared" {
   group "g" {
     task "t" {
       template {
@@ -621,7 +620,7 @@ EOT
   }
 }'
 rejects_shared_path() { ! nomad_vars_use_task_paths "$1" 2>/dev/null; }
-check "a job-level nomadVar is rejected" rejects_shared_path "$TMP/tree/nomad_jobs/bitcoin/shared.nomad.hcl"
+check "a job-level nomadVar is rejected" rejects_shared_path "$TMP/tree/nomad_jobs/tailscale/shared.nomad.hcl"
 write_job "nomad_jobs/scrapjack/shared.nomad.hcl" 'job "shared" {
   group "g" {
     task "t" {
@@ -646,164 +645,38 @@ check "render task has an env workload identity" awk '
 check "render reads NOMAD_TOKEN" grep -q 'TOKEN = os.environ.get("NOMAD_TOKEN", "")' "$TS"
 check "render sends the token on service lookups" grep -q 'headers={"X-Nomad-Token": TOKEN}' "$TS"
 
-# The electrs-gw script as HCL hands it to the template engine. Template data
-# gets one HCL pass, so $${ becomes ${ and nothing else changes.
-electrs_gw_script() {
-  awk '
-    /^[[:space:]]*task[[:space:]]+"/ { in_gw = ($0 ~ /"electrs-gw"/) }
-    in_gw && /<<EOF$/ { body = ""; in_data = 1; next }
-    in_data && /^EOF$/ { in_data = 0; next }
-    in_data { body = body $0 "\n"; next }
-    in_gw && /destination[[:space:]]*=[[:space:]]*"local\/electrs-gw.sh"/ { printf "%s", body; found = 1; exit }
-    END { exit !found }
-  ' "$TS" | sed 's/\$\${/${/g'
-}
-
-electrs_target_for() {
-  local env_file="$TMP/electrs.env" fn="$TMP/electrs_target.sh"
-  printf '%s' "$1" >"$env_file"
-  electrs_gw_script | awk '/^electrs_target\(\) \{/ { f = 1 } f { print } f && /^\}$/ { exit }' |
-    sed "s#/alloc/electrs.env#${env_file}#" >"$fn"
-  sh -c '. "$1" && electrs_target' sh "$fn"
-}
-electrs_rejects() { ! electrs_target_for "$1" >/dev/null 2>&1; }
-check "electrs-gw serves the rendered upstream" \
-  assert_eq "$(electrs_target_for $'ELECTRS_HOST=192.168.68.61\nELECTRS_PORT=50001\n')" "tcp://192.168.68.61:50001"
-check "electrs-gw rejects a host with shell syntax" electrs_rejects $'ELECTRS_HOST=$(id)\nELECTRS_PORT=50001\n'
-
-electrs_gw_key_from_file() {
-  local script
-  script="$(electrs_gw_script)"
-  [[ "$script" == *'--auth-key="file:$NOMAD_SECRETS_DIR/ts_authkey"'* && "$script" != *TS_AUTHKEY* ]] || return 1
-  awk '
-    /^[[:space:]]*task[[:space:]]+"/ { in_gw = ($0 ~ /"electrs-gw"/) }
-    in_gw && /^[[:space:]]*destination[[:space:]]*=/ && index($0, "\"${NOMAD_SECRETS_DIR}/ts_authkey\"") { found = 1 }
-    in_gw && /^[[:space:]]*env[[:space:]]*=[[:space:]]*true/ { bad = 1 }
-    END { exit (bad || !found) }
-  ' "$TS"
-}
-check "electrs-gw reads its auth key from a secrets file" electrs_gw_key_from_file
-
-warm_proxy_matches() {
-  local render_port gw_port
-  render_port="$(sed -n 's/^WARM_PROXY = ("127.0.0.1", \([0-9]*\))$/\1/p' "$TS")"
-  gw_port="$(sed -n 's/.*--outbound-http-proxy-listen=127.0.0.1:\([0-9]*\).*/\1/p' "$TS")"
-  [[ -n "$render_port" && "$render_port" == "$gw_port" ]]
-}
-check "render warms through electrs-gw's proxy port" warm_proxy_matches
-
-WARM_DIR="$TMP/warm"
-mkdir -p "$WARM_DIR"
+RENDER_DIR="$TMP/render"
+mkdir -p "$RENDER_DIR"
 awk '
   /^[[:space:]]*task[[:space:]]+"/ { in_render = ($0 ~ /"render"/) }
   in_render && /<<EOF$/ { in_data = 1; next }
   in_data && /^EOF$/ { exit }
   in_data { print }
-' "$TS" | sed 's/\$\${/${/g' >"$WARM_DIR/render.py"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
-  -subj /CN=warm-test -addext 'subjectAltName=DNS:*.example.ts.net' \
-  -keyout "$WARM_DIR/key.pem" -out "$WARM_DIR/cert.pem" >/dev/null 2>&1
+' "$TS" | sed 's/\$\${/${/g' >"$RENDER_DIR/render.py"
 
-# Runs render.py's warm-up against a local CONNECT proxy and TLS server. "up"
-# trusts the server cert, "untrusted" does not, and "down" has no proxy.
-warm_case() {
-  TS_TAILNET=example.ts.net timeout 30 python3 - "$WARM_DIR" "$1" <<'PY'
-import importlib.util, os, socket, ssl, sys, threading
+# Renders with only the services that remain, so a lookup of any other
+# service fails the render.
+remaining_sites() {
+  TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
+import importlib.util, re, sys
 
-d, mode = sys.argv[1], sys.argv[2]
-if mode != "untrusted":
-    os.environ["SSL_CERT_FILE"] = f"{d}/cert.pem"
-spec = importlib.util.spec_from_file_location("render", f"{d}/render.py")
+spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
-seen = []
-
-def listener():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    s.listen()
-    return s
-
-tls = listener()
-sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-sctx.load_cert_chain(f"{d}/cert.pem", f"{d}/key.pem")
-sctx.sni_callback = lambda sock, name, ctx: seen.append(f"sni {name}")
-
-def serve_tls():
-    while True:
-        c, _ = tls.accept()
-        try:
-            sctx.wrap_socket(c, server_side=True).close()
-        except OSError:
-            c.close()
-
-def pipe(a, b):
-    try:
-        while data := a.recv(65536):
-            b.sendall(data)
-        b.shutdown(socket.SHUT_WR)
-    except OSError:
-        pass
-
-proxy = listener()
-
-def serve_proxy():
-    while True:
-        c, _ = proxy.accept()
-        buf = b""
-        while b"\r\n\r\n" not in buf and (chunk := c.recv(4096)):
-            buf += chunk
-        seen.append(buf.split(b"\r\n", 1)[0].decode())
-        u = socket.create_connection(tls.getsockname())
-        c.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
-        threading.Thread(target=pipe, args=(c, u), daemon=True).start()
-        threading.Thread(target=pipe, args=(u, c), daemon=True).start()
-
-threading.Thread(target=serve_tls, daemon=True).start()
-threading.Thread(target=serve_proxy, daemon=True).start()
-closed = listener()
-r.WARM_PROXY = closed.getsockname() if mode == "down" else proxy.getsockname()
-closed.close()
-r.WARM_RETRY = 0.05
-r.WARM_SECONDS = 5 if mode == "up" else 1
-r.svc = lambda name, ns="default": ("10.0.0.1", 8080)
-caddy, _ = r.render()
-for t in r.start_warm(caddy):
-    t.join(15)
-    if t.is_alive():
-        print("warm thread still running")
-for line in sorted(seen):
-    print(line)
+services = {"grafana": ("10.0.0.1", 3000), "prometheus": ("10.0.0.1", 9090), "scrapjack": ("10.0.0.2", 20000)}
+r.svc = services.__getitem__
+caddy = r.render()
+assert sorted(re.findall(r"bind tailscale/(\S+)", caddy)) == sorted(services), caddy
+assert sorted(re.findall(r"hostname (\S+)", caddy)) == sorted(services), caddy
 PY
 }
-
-warm_up_ok() {
-  local out site
-  out="$(warm_case up)"
-  for site in alby grafana mempool prometheus scrapjack; do
-    if ! grep -qx "warmed ${site}" <<<"$out" ||
-      ! grep -qx "CONNECT ${site}.example.ts.net:443 HTTP/1.1" <<<"$out" ||
-      ! grep -qx "sni ${site}.example.ts.net" <<<"$out"; then
-      printf '%s\n' "$out" >&2
-      return 1
-    fi
-  done
-}
-warm_gives_up() {
-  local out
-  out="$(warm_case "$1")"
-  if [[ "$(grep -c '^warm failed ' <<<"$out")" != 5 ]] || grep -q -e '^warmed ' -e 'still running' <<<"$out"; then
-    printf '%s\n' "$out" >&2
-    return 1
-  fi
-}
-check "render warms every site through the proxy" warm_up_ok
-check "render warm-up rejects an untrusted cert" warm_gives_up untrusted
-check "render warm-up gives up when the proxy is down" warm_gives_up down
+check "render serves only grafana, prometheus, and scrapjack" remaining_sites
+check "tailscale-proxy runs only render and caddy" assert_eq \
+  "$(sed -n 's/^[[:space:]]*task[[:space:]]*"\([^"]*\)".*/\1/p' "$TS" | tr '\n' ' ')" "render caddy "
 
 # Renders with the game service missing, then present, then missing again.
 game_site_case() {
-  TS_TAILNET=example.ts.net timeout 30 python3 - "$WARM_DIR" <<'PY'
+  TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
 import importlib.util, sys
 
 spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
@@ -811,22 +684,22 @@ r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
 missing = {"scrapjack"}
 
-def svc(name, ns="default"):
+def svc(name):
     if name in missing:
-        raise RuntimeError(f"no instances for {name}@{ns}")
+        raise RuntimeError(f"no instances for {name}")
     return ("10.0.0.2", 20000) if name == "scrapjack" else ("10.0.0.1", 8080)
 
 r.svc = svc
-before, _ = r.render()
+before = r.render()
 assert "bind tailscale/scrapjack" not in before
 assert "bind tailscale/grafana" in before
 missing.clear()
-up, _ = r.render()
+up = r.render()
 assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n" in up
 assert "  reverse_proxy 10.0.0.2:20000 {\n" in up
 assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in up
 missing.add("scrapjack")
-after, _ = r.render()
+after = r.render()
 assert after == up
 # The other sites stay required.
 missing.add("grafana")
@@ -839,24 +712,24 @@ PY
 }
 check "a missing game service leaves the other sites alone" game_site_case
 check "caddy gets the game site's auth key" grep -qxF 'TS_AUTHKEY_SCRAPJACK={{ .TS_AUTHKEY_SCRAPJACK }}' "$TS"
-check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' -e '\${' -e '%{' '$WARM_DIR/render.py'"
+check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' -e '\${' -e '%{' '$RENDER_DIR/render.py'"
 
 # The game site's own limits. The other sites keep the plain proxy block.
 game_site_limits() {
-  TS_TAILNET=example.ts.net timeout 30 python3 - "$WARM_DIR" <<'PY'
+  TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
 import importlib.util, sys
 
 spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
-r.svc = lambda name, ns="default": ("10.0.0.2", 20000)
-caddy, _ = r.render()
+r.svc = lambda name: ("10.0.0.2", 20000)
+caddy = r.render()
 assert caddy.count("{") == caddy.count("}")
 # Caddy uses the first matching servers block and ignores the rest.
 own = caddy.index("  servers tailscale/scrapjack:443 {\n    protocols h1 h2\n")
 assert own < caddy.index("  servers {\n    protocols h1 h2\n  }\n")
 head, game = caddy.split("https://scrapjack.example.ts.net {\n")
-assert "https://alby.example.ts.net {\n  bind tailscale/alby\n  reverse_proxy 10.0.0.2:20000\n}\n" in head
+assert "https://grafana.example.ts.net {\n  bind tailscale/grafana\n  reverse_proxy 10.0.0.2:20000\n}\n" in head
 assert "request_body" not in head
 lines = [line.strip() for line in game.splitlines()]
 for want in ("@health path /healthz /healthz/*", "respond 404", "request_body {", "max_size 64KiB",
