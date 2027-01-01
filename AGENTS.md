@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This is a Bitcoin infrastructure homelab using HashiCorp Nomad to orchestrate Bitcoin and related services on a Raspberry Pi cluster.
+This homelab uses HashiCorp Nomad to run the Scrapjack game server and its supporting services on a Raspberry Pi cluster.
 
 ## Architecture
 
@@ -12,15 +12,15 @@ This is a Bitcoin infrastructure homelab using HashiCorp Nomad to orchestrate Bi
 - 3 Nomad clients (pinode2, pinode3, pinode4) running Docker
 
 **Services:**
-- Bitcoin Core full node with RPC/P2P and transaction indexing
-- Electrs - Electrum protocol server (discovers Bitcoin via Nomad service templates)
-- Alby Hub - Lightning wallet manager with PostgreSQL backend
+- Scrapjack - stateless game server on static port 18480 (default namespace)
+- tailscale-proxy - Caddy sites for Grafana, Prometheus, and Scrapjack on the tailnet
 - Prometheus + Grafana - Metrics collection and visualization (default namespace)
 - Node Exporter - OS-level metrics from each client node (system job)
+- democratic-csi - iSCSI controller and node plugins
 
 **Storage:**
 - iSCSI zvols under `homelab-general/nomad-csi` on TrueNAS (nas2.local / 192.168.68.50)
-- PostgreSQL database for Alby Hub on the same server
+- Volumes from the retired `bitcoin-stack` job are kept (see Storage)
 
 ## Repository Structure
 
@@ -29,11 +29,12 @@ This is a Bitcoin infrastructure homelab using HashiCorp Nomad to orchestrate Bi
   - `nomad/roles/` - common, nomad_server, nomad_client roles
   - `nomad/playbooks/` - Operational playbooks (patching, maintenance)
 - `nomad_jobs/` - Nomad job definitions (HCL)
-  - `bitcoin/` - Bitcoin-related service jobs
   - `observability/` - Prometheus, Grafana, and node-exporter jobs
   - `plugins/` - democratic-csi iSCSI controller and node plugin jobs
+  - `scrapjack/` - Game server job
+  - `tailscale/` - tailscale-proxy job
 - `nomad_acl/policies/` - Least-privilege ACL policies for CI tokens
-- `nomad_namespaces/` - Namespace definitions (bitcoin-ns)
+- `nomad_namespaces/` - Namespace definitions (bitcoin-ns, kept for the retired volumes)
 - `nomad_volumes/` - iSCSI volume specs in `iscsi/`
 
 ## Commands
@@ -63,7 +64,7 @@ which never reaches main. Only commits in the pushed range count. A squash commi
 is the branch's commit messages, so keep the line if you edit the squash message. A
 manual run takes the same job list in the `allow_resource_decrease` input.
 ```text
-Allow-Resource-Decrease: bitcoin-stack, prometheus
+Allow-Resource-Decrease: scrapjack, prometheus
 ```
 
 Memory oversubscription is enabled
@@ -75,23 +76,19 @@ needs cache or headroom above that peak. A job with `memory_max` is rejected
 while oversubscription is off. Turning it on does nothing to a task that leaves
 `memory_max` unset.
 
-bitcoind reserves 4096 MB and may use 6144 MB (`-dbcache=1024` is pinned; host
-RAM would pick the same number). In the normal layout each other client keeps
-enough unreserved memory for that 4096 MB reservation, so a drain can move
-bitcoind. electrs reserves 1024 MB with a 2048 MB ceiling. Prometheus reserves
-256 MB with a 512 MB ceiling. The mempool backend
-reserves 2048 MB with a 3072 MB ceiling. MariaDB reserves 256 MB, the frontend
-64 MB, and Alby Hub 1280 MB with a 2048 MB ceiling. Grafana reserves 512 MB
-with a 768 MB ceiling.
+Scrapjack reserves 512 MB with a 1024 MB ceiling. Prometheus reserves
+256 MB with a 512 MB ceiling. Grafana reserves 512 MB with a 768 MB ceiling.
+Keep enough unreserved memory on the other clients that a drain can move the
+largest group.
 
 **Deploy a Nomad job:**
 ```bash
-nomad job run -namespace=bitcoin nomad_jobs/bitcoin/bitcoin-stack.nomad.hcl
+nomad job run -namespace=default nomad_jobs/scrapjack/scrapjack.nomad.hcl
 ```
 
 **Check job status:**
 ```bash
-nomad job status -namespace=bitcoin <job-name>
+nomad job status -namespace=default <job-name>
 ```
 
 **View job logs:**
@@ -101,12 +98,12 @@ nomad alloc logs <alloc-id>
 
 **Plan changes before deploy:**
 ```bash
-nomad job plan -namespace=bitcoin nomad_jobs/bitcoin/bitcoin-stack.nomad.hcl
+nomad job plan -namespace=default nomad_jobs/scrapjack/scrapjack.nomad.hcl
 ```
 
 **Restart a job (re-pulls image):**
 ```bash
-nomad job restart -namespace=bitcoin bitcoin-stack
+nomad job restart -namespace=default scrapjack
 ```
 
 **Bootstrap cluster (Ansible):**
@@ -153,7 +150,7 @@ exists, so Monday's run applies the curve. The role runs only where
 - All services use bridge networking with explicit port mappings
 - Volumes are single-node-writer ext4 filesystems on iSCSI
 - Jobs define resource constraints (memory/CPU) and health checks
-- Use pinned image versions (e.g., `bitcoin:30.2`), not `latest`
+- Use pinned image versions (e.g., `prom/prometheus:v3.14.0`), not `latest`
 
 ## Forcing Job Updates
 
@@ -161,7 +158,7 @@ Jobs include a `meta.version` field. Nomad deduplicates identical jobs, so re-su
 the same HCL won't create a new version. To force a new job version:
 
 1. Bump `meta.version` in the job file
-2. Run `nomad job run -namespace=bitcoin <job>.nomad.hcl`
+2. Run `nomad job run -namespace=default <job>.nomad.hcl`
 
 This is useful when you need to update the job definition stored in Nomad (e.g., after
 cleaning up comments) without changing the functional config.
@@ -191,12 +188,12 @@ To rebalance jobs across nodes:
 
 1. Get the running allocation ID for each job:
    ```bash
-   nomad job status -namespace=bitcoin <job-name> | grep "run.*running"
+   nomad job status -namespace=default <job-name> | grep "run.*running"
    ```
 
 2. Stop each allocation to force rescheduling:
    ```bash
-   nomad alloc stop -namespace=bitcoin <alloc-id>
+   nomad alloc stop -namespace=default <alloc-id>
    ```
 
 The scheduler will place new allocations using the spread algorithm. This is disruptive
@@ -218,23 +215,26 @@ writes them into a temporary spec. The files in git have none.
 scripts/nomad-volume-create.sh nomad_volumes/iscsi/<name>.hcl
 ```
 
-`mempool-data` is 10 GiB in the bitcoin namespace, mounted at `/data` by
-MariaDB (`--datadir=/data/mysql`) and the mempool backend
-(`MEMPOOL_CACHE_DIR=/data/cache`). `await-services` creates `/data/cache` as
-`1000:0` before the backend starts. The group has no disconnect fence; a lost
-volume is rebuilt by re-indexing. The first start on a new volume re-indexes
-about 11,000 blocks once. A later backend restart should come back in sync
-without that re-index.
+`bitcoin-chain`, `electrs-index`, `mempool-data`, and `albyhub-work` in the
+`bitcoin` namespace hold the data of the retired `bitcoin-stack` job. No job
+mounts them. Their specs, the namespace, and the `bitcoin` grants in the ACL
+policies stay so the data remains reachable. `albyhub-work` and the `nwc`
+PostgreSQL database on the NAS hold Lightning wallet state.
+
+Reconcile never stops a job whose file is removed. Stop `bitcoin-stack` by
+hand with the management token, only after every channel is closed and the
+funds have left the wallet. bitcoind can take up to 15 minutes to stop.
+
+```bash
+nomad job stop -namespace=bitcoin bitcoin-stack
+```
 
 ## NAS maintenance
 
 Leave the iSCSI consumers running across a short NAS reboot. I/O pauses and
 resumes. A planned reboot of a few minutes is inside the 600s `iscsid`
-`replacement_timeout`. Stopping bitcoind takes Electrs and Alby down for
-longer than the reboot. `-persistmempool=0` means bitcoind does not spend
-hours reloading `mempool.dat`; Alby's fee estimates return once Electrs can
-call `estimatesmartfee`. An outage past 600s becomes ext4 I/O errors. A NAS
-reboot takes cluster DNS (AdGuard) down with it.
+`replacement_timeout`. An outage past 600s becomes ext4 I/O errors. A NAS
+reboot takes cluster DNS (AdGuard) down with it. Scrapjack has no volume.
 
 A session revalidation can put `read_ahead_kb` back to 16384 until udev runs
 again. After the NAS is up, on each client:
@@ -251,15 +251,10 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --action=change --subsystem-match=block --type=devices
 ```
 
-Scale these groups to 0 only when the outage will exceed 600s. `bitcoin-stack`
-is in `bitcoin`. `prometheus` and `tailscale-proxy` are in `default`. Scale
-the same groups back to 1 after the NAS is up.
+Scale these groups to 0 only when the outage will exceed 600s. Scale the same
+groups back to 1 after the NAS is up.
 
 ```bash
-nomad job scale -namespace=bitcoin bitcoin-stack bitcoin 0
-nomad job scale -namespace=bitcoin bitcoin-stack electrs 0
-nomad job scale -namespace=bitcoin bitcoin-stack mempool 0
-nomad job scale -namespace=bitcoin bitcoin-stack albyhub 0
 nomad job scale -namespace=default prometheus prometheus 0
 nomad job scale -namespace=default prometheus grafana 0
 nomad job scale -namespace=default tailscale-proxy proxy 0
@@ -268,18 +263,3 @@ nomad job scale -namespace=default tailscale-proxy proxy 0
 Do not upgrade TrueNAS to 26 until democratic-csi ships WebSocket (JSON-RPC)
 support. v1.9.5 is REST-only, and TrueNAS 25.10 REST needs the FULL_ADMIN
 `nomad-csi` key.
-
-Dead-client failover for the fenced groups (`bitcoin`, `albyhub`): confirm the
-Pi is powered off, then purge that node.
-
-```bash
-nomad node purge <node-id>
-```
-
-When bitcoind was stopped or moved, Alby's LDK will not sync until Electrs fee
-estimates work. `-persistmempool=0` keeps that wait to minutes, not a mempool
-import. Restart the `albyhub` task if LDK is still down after estimates work.
-
-```bash
-nomad alloc restart -namespace=bitcoin -task albyhub <alloc-id>
-```
