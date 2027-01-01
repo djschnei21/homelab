@@ -25,6 +25,9 @@
 # line in a commit on the PR branch, not in the PR body. A squash commit's body
 # is the branch's commit messages, and merge or rebase keeps the commits. A
 # manual run takes the same job list in RECONCILE_ALLOW_DECREASE.
+#
+# A job that sets fit_count_to_nodes = "true" in its meta is submitted with
+# no more copies than there are available clients, and its wait is bounded.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -439,9 +442,182 @@ print_failure_diagnostics() {
   rm -f "$status_file" "$allocs_file"
 }
 
-# Returns 0 on success, 1 on plan error, 10 on deployment failure.
+# A job with `fit_count_to_nodes = "true"` in its job-level meta runs one
+# copy per client. When a copy has no client to run on, Nomad's rolling
+# update waits with no deadline, or fails after progress_deadline and rolls
+# back a good release. For such a job, count is lowered to the number of
+# ready, eligible clients (at least 1) before planning, so the downgrade
+# checks read the plan of what is submitted. The next reconcile plans the
+# full count again, which brings the missing copy back.
+#
+# While `nomad job run` waits on that job, a client that goes away ends the
+# wait and the job is planned again with the lower count. Any wait longer
+# than FIT_RUN_TIMEOUT seconds fails. Three copies can take 5 minutes each,
+# plus 10 minutes of progress_deadline when the last one fails.
+FIT_RUN_TIMEOUT="${RECONCILE_RUN_TIMEOUT:-1800}"
+FIT_POLL="${RECONCILE_POLL:-10}"
+FIT_RETRIES=2
+FIT_LOST=11
+
+fits_count() {
+  awk '
+    /^[[:space:]]*(#|\/\/)/ { next }
+    /^[[:space:]]*group[[:space:]]+"/ { exit }
+    /^[[:space:]]*meta[[:space:]]*\{/ { in_meta = 1; next }
+    in_meta && /^[[:space:]]*\}/ { in_meta = 0 }
+    in_meta && /^[[:space:]]*fit_count_to_nodes[[:space:]]*=[[:space:]]*"true"[[:space:]]*((#|\/\/).*)?$/ { found = 1 }
+    END { exit !found }
+  ' "$1"
+}
+
+# The count of a job with exactly one group and one literal count line.
+fit_count_of() {
+  awk '
+    /^[[:space:]]*(#|\/\/)/ { next }
+    /^[[:space:]]*group[[:space:]]+"/ { groups++ }
+    /^[[:space:]]*count[[:space:]]*=/ {
+      counts++
+      if ($0 ~ /^[[:space:]]*count[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]*((#|\/\/).*)?$/) {
+        value = $0
+        sub(/^[^=]*=[[:space:]]*/, "", value)
+        sub(/[^0-9].*$/, "", value)
+      }
+    }
+    END { if (groups != 1 || counts != 1 || value == "") exit 1; print value + 0 }
+  ' "$1"
+}
+
+# Datacenters named on one line before the first group. "*" when unset.
+fit_datacenters() {
+  awk '
+    /^[[:space:]]*(#|\/\/)/ { next }
+    /^[[:space:]]*group[[:space:]]+"/ { exit }
+    /^[[:space:]]*datacenters[[:space:]]*=/ {
+      seen = 1
+      if ($0 !~ /\[[^]]*\]/) exit 1
+      line = $0
+      sub(/\].*$/, "", line)
+      while (match(line, /"[^"]*"/)) {
+        out = out " " substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+      }
+      if (out == "") exit 1
+      exit
+    }
+    END { if (!seen) print "*"; else if (out != "") print substr(out, 2) }
+  ' "$1"
+}
+
+# Number of clients in the given datacenters that can take new work. The
+# closing "end" tells an empty cluster from output that was cut short.
+available_nodes() {
+  local dcs=" $1 " out dc status eligibility drain n=0
+  out="$(nomad node status -t '{{range .}}{{.Datacenter}} {{.Status}} {{.SchedulingEligibility}} {{.Drain}}{{println}}{{end}}end' 2>/dev/null)" || return 1
+  [[ "${out##*$'\n'}" == "end" ]] || return 1
+  while read -r dc status eligibility drain; do
+    [[ "$dc" == "end" ]] && break
+    [[ "$status" == "ready" && "$eligibility" == "eligible" && "$drain" == "false" ]] || continue
+    [[ "$dcs" == *" * "* || "$dcs" == *" ${dc} "* ]] || continue
+    n=$((n + 1))
+  done <<<"$out"
+  printf '%s\n' "$n"
+}
+
+# Ends the wait on process $1 when clients stay missing for two polls in a
+# row or the time limit passes. Writes the reason to file $4.
+watch_run() {
+  local pid="$1" count="$2" dcs="$3" why="$4" start=$SECONDS short=0 avail nap=""
+  trap '[[ -n "$nap" ]] && kill "$nap" 2>/dev/null; exit 0' TERM
+  while :; do
+    sleep "$FIT_POLL" &
+    nap=$!
+    wait "$nap" || true
+    nap=""
+    kill -0 "$pid" 2>/dev/null || return 0
+    if (( SECONDS - start >= FIT_RUN_TIMEOUT )); then
+      echo timeout >"$why"
+      break
+    fi
+    (( count > 1 )) || continue
+    avail="$(available_nodes "$dcs")" || continue
+    if (( avail >= 1 && avail < count )); then
+      short=$((short + 1))
+    else
+      short=0
+    fi
+    if (( short >= 2 )); then
+      echo lost >"$why"
+      break
+    fi
+  done
+  kill "$pid" 2>/dev/null || true
+}
+
+run_watched() {
+  local count="$1" dcs="$2" why="$3" pid watcher rc=0
+  shift 3
+  "$@" &
+  pid=$!
+  watch_run "$pid" "$count" "$dcs" "$why" </dev/null >/dev/null 2>&1 &
+  watcher=$!
+  wait "$pid" || rc=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  return "$rc"
+}
+
+# Returns what reconcile_spec returns.
 reconcile_one() {
-  local file="$1" ns plan_file plan_rc decision index run_rc plan_err=""
+  local file="$1" rc=0 tries=0 dir want dcs avail count spec
+  if ! fits_count "$file"; then
+    reconcile_spec "$file" "$file" || rc=$?
+    return "$rc"
+  fi
+
+  if ! want="$(fit_count_of "$file")" || ! dcs="$(fit_datacenters "$file")"; then
+    echo "==> ${file}"
+    ci_error "fit_count_to_nodes needs one group, one literal count and datacenters on one line: ${file}"
+    return 1
+  fi
+
+  dir="$(mktemp -d)"
+  while :; do
+    rc=0
+    if ! avail="$(available_nodes "$dcs")"; then
+      echo "==> ${file}"
+      ci_error "cannot count available clients for ${file}"
+      rc=1
+      break
+    fi
+    count="$want"
+    spec="$file"
+    if (( avail < want )); then
+      count=$((avail > 1 ? avail : 1))
+      spec="$dir/${file##*/}"
+      sed -E "s/^([[:space:]]*count[[:space:]]*=[[:space:]]*)[0-9]+/\\1${count}/" "$file" >"$spec"
+      gh_notice "${file}: ${avail} of ${want} clients available, using count ${count}. Missing copies return on the next reconcile after their clients are back."
+    fi
+    : >"$dir/why"
+    reconcile_spec "$file" "$spec" "$count" "$dcs" "$dir/why" || rc=$?
+    (( rc == FIT_LOST )) || break
+    if (( tries >= FIT_RETRIES )); then
+      ci_error "deployment failed: ${file}: clients kept going away during the deployment"
+      rc=10
+      break
+    fi
+    tries=$((tries + 1))
+    gh_notice "${file}: a client went away during the deployment; planning again with fewer copies"
+  done
+  rm -rf "${dir:?}"
+  return "$rc"
+}
+
+# Returns 0 on success, 1 on plan error, 10 on deployment failure, or
+# FIT_LOST when a client went away during a watched deployment. `spec` is
+# the file handed to Nomad; messages name `file`.
+reconcile_spec() {
+  local file="$1" spec="$2" count="${3:-}" dcs="${4:-}" why="${5:-}"
+  local ns plan_file plan_rc decision index run_rc plan_err=""
   local job="" allow_decrease=0 decreases="" line
   echo "==> ${file}"
 
@@ -453,7 +629,7 @@ reconcile_one() {
 
   plan_file="$(mktemp)"
   set +e
-  nomad job plan -no-color -namespace="$ns" "$file" >"$plan_file" 2>&1
+  nomad job plan -no-color -namespace="$ns" "$spec" >"$plan_file" 2>&1
   plan_rc=$?
   set -e
 
@@ -504,17 +680,33 @@ reconcile_one() {
   done <<<"$decreases"
 
   echo "submitting ${file} -check-index ${index}"
-  local run_out
+  local run_out stopped=""
+  local -a run=(nomad job run -check-index "$index" -namespace="$ns" -no-color "$spec")
+  if [[ -n "$why" ]]; then
+    run=(run_watched "$count" "$dcs" "$why" "${run[@]}")
+  fi
   run_out="$(mktemp)"
   set +e
   set +o pipefail
-  nomad job run -check-index "$index" -namespace="$ns" -no-color "$file" 2>&1 | redact | tee "$run_out"
+  "${run[@]}" 2>&1 | redact | tee "$run_out"
   run_rc="${PIPESTATUS[0]}"
   set -o pipefail
   set -e
 
+  if [[ "$run_rc" -ne 0 && -n "$why" ]]; then
+    stopped="$(cat "$why")"
+  fi
+  if [[ "$stopped" == "lost" ]]; then
+    rm -f "$run_out"
+    return "$FIT_LOST"
+  fi
+
   if [[ "$run_rc" -ne 0 ]]; then
-    ci_error "deployment failed: ${file} (nomad job run exit ${run_rc}) $(tail -n 1 "$run_out")"
+    if [[ "$stopped" == "timeout" ]]; then
+      ci_error "deployment failed: ${file} (stopped waiting after ${FIT_RUN_TIMEOUT}s; Nomad keeps the deployment)"
+    else
+      ci_error "deployment failed: ${file} (nomad job run exit ${run_rc}) $(tail -n 1 "$run_out")"
+    fi
     rm -f "$run_out"
     if [[ -n "$job" ]]; then
       print_failure_diagnostics "$ns" "$job" || true

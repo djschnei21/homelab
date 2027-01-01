@@ -44,7 +44,8 @@ plugin {
   policy = "read"
 }
 
-# nomad node status for the RECONCILE_STATUS notice.
+# nomad node status for the RECONCILE_STATUS notice and for counting the
+# clients available to a job with fit_count_to_nodes.
 node {
   policy = "read"
 }

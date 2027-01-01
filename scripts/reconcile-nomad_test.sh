@@ -433,6 +433,190 @@ check "stderr token redacted" assert_file_lacks "$LOG" "token=abcd"
 check "redaction marker present" grep -q '\[redacted\]' "$LOG"
 check "safe log line kept" grep -q "stdout line" "$LOG"
 
+# Jobs that fit their count to the available clients. This fake keeps its
+# cluster in files, because the watched run happens in a child process.
+FIT="$TMP/fit"
+mkdir -p "$FIT"
+
+# One line per client: status, or "ineligible" or "draining".
+fit_nodes() {
+  local n
+  : >"$FIT/nodes"
+  for n in "$@"; do
+    case "$n" in
+      ineligible) echo "homelab ready ineligible false" ;;
+      draining) echo "homelab ready ineligible true" ;;
+      *) echo "homelab $n eligible false" ;;
+    esac >>"$FIT/nodes"
+  done
+}
+
+fit_job() {
+  write_job "nomad_jobs/scrapjack/fit.nomad.hcl" "job \"fit\" {
+  datacenters = [\"homelab\"]
+  meta {
+    ${1:-fit_count_to_nodes = \"true\"}
+  }
+  group \"game\" {
+    count = 3
+    ${2:-}
+  }
+}"
+}
+
+fit_nomad() {
+  local spec="${*: -1}" count
+  case "$1 $2" in
+    "node status")
+      [[ ! -e "$FIT/nodes-fail" ]] || return 1
+      cat "$FIT/nodes"
+      [[ -e "$FIT/nodes-cut" ]] || echo end
+      ;;
+    "job plan")
+      count="$(fit_count_of "$spec" || echo "?")"
+      echo "plan ${count}" >>"$FIT/calls"
+      printf '%s\n' '+/- Job: "fit"' "+/- Task Group: \"game\" (1 create/destroy update)" "  +/- Count: \"3\" => \"${count}\" (forces destroy)"
+      cat "$FIT/diff"
+      printf '%s\n' '' 'Scheduler dry-run:' '- All tasks successfully allocated.' '' 'Job Modify Index: 7'
+      return 1
+      ;;
+    "job run")
+      count="$(fit_count_of "$spec" || echo "?")"
+      echo "run ${count} $*" | sed 's| [^ ]*/fit.nomad.hcl$||' >>"$FIT/calls"
+      if [[ -e "$FIT/lose" ]]; then
+        cp "$FIT/lose" "$FIT/nodes"
+        [[ -e "$FIT/lose-always" ]] || rm "$FIT/lose"
+        exec sleep 30
+      fi
+      [[ ! -e "$FIT/hang" ]] || exec sleep 30
+      if [[ -e "$FIT/fail" ]]; then
+        echo "Deployment failed"
+        return 1
+      fi
+      echo "Deployment successful"
+      ;;
+    "job status") ;;
+    *)
+      echo "unexpected nomad invocation: $*" >&2
+      return 96
+      ;;
+  esac
+}
+
+# Runs main against the fake. Sets fit_rc and fit_calls.
+fit_run() {
+  : >"$FIT/calls"
+  fit_rc=0
+  (
+    nomad() { fit_nomad "$@"; }
+    # shellcheck disable=SC2030,SC2034
+    FIT_POLL=0.1 FIT_RUN_TIMEOUT="${FIT_TEST_TIMEOUT:-20}"
+    main
+  ) >"$FIT/log" 2>&1 || fit_rc=$?
+  fit_calls="$(sed 's/ job run.*//' "$FIT/calls" | tr '\n' ',')"
+}
+fit_logged() { grep -qF -- "$1" "$FIT/log"; }
+fit_reset() {
+  rm -f "$FIT"/*
+  printf '%s\n' '      +/- image: "app:1.0" => "app:1.1"' >"$FIT/diff"
+  fit_nodes ready ready ready
+}
+
+rm -rf "$TMP/tree/nomad_jobs"
+fit_job
+fit_reset
+fit_run
+check "fit: all clients up keeps the full count" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,"
+check "fit: the run keeps the check index" grep -qxF 'run 3 job run -check-index 7 -namespace=default -no-color' "$FIT/calls"
+
+for gone in down ineligible draining initializing disconnected; do
+  fit_reset
+  fit_nodes ready "$gone" ready
+  fit_run
+  check "fit: a ${gone} client lowers the count" assert_eq "${fit_rc} ${fit_calls}" "0 plan 2,run 2,"
+done
+check "fit: the lowered count is submitted with the check index" grep -qxF 'run 2 job run -check-index 7 -namespace=default -no-color' "$FIT/calls"
+check "fit: the lowered count is announced" fit_logged "nomad_jobs/scrapjack/fit.nomad.hcl: 2 of 3 clients available, using count 2."
+check "fit: messages name the job file" fit_logged "deployment succeeded: nomad_jobs/scrapjack/fit.nomad.hcl"
+check "fit: the job file keeps its count" assert_eq "$(fit_count_of "$TMP/tree/nomad_jobs/scrapjack/fit.nomad.hcl")" "3"
+
+fit_reset
+fit_nodes down down down
+fit_run
+check "fit: the count never drops below 1" assert_eq "${fit_rc} ${fit_calls}" "0 plan 1,run 1,"
+fit_reset
+fit_nodes ready ready ready ready
+fit_run
+check "fit: extra clients do not raise the count" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,"
+fit_reset
+fit_nodes ready ready
+echo "elsewhere ready eligible false" >>"$FIT/nodes"
+fit_run
+check "fit: clients in other datacenters do not count" assert_eq "${fit_rc} ${fit_calls}" "0 plan 2,run 2,"
+
+for broken in nodes-fail nodes-cut; do
+  fit_reset
+  : >"$FIT/$broken"
+  fit_run
+  check "fit: ${broken} submits nothing" assert_eq "${fit_rc} ${fit_calls}" "1 "
+done
+check "fit: unreadable clients are reported" fit_logged "cannot count available clients"
+
+fit_reset
+fit_nodes ready ready down
+printf '%s\n' '      +/- image: "app:1.1" => "app:1.0"' >"$FIT/diff"
+fit_run
+check "fit: an image downgrade is refused at a lower count" assert_eq "${fit_rc} ${fit_calls}" "1 plan 2,"
+printf '%s\n' '      +/- CPU: "2400" => "1500"' >"$FIT/diff"
+fit_run
+check "fit: a decrease is refused at a lower count" assert_eq "${fit_rc} ${fit_calls}" "1 plan 2,"
+check "fit: the refusal names the job" fit_logged "declare it with Allow-Resource-Decrease: fit"
+RECONCILE_ALLOW_DECREASE=fit fit_run
+check "fit: a declared decrease applies at a lower count" assert_eq "${fit_rc} ${fit_calls}" "0 plan 2,run 2,"
+
+fit_reset
+: >"$FIT/fail"
+fit_run
+check "fit: a failed deployment still fails" assert_eq "${fit_rc} ${fit_calls}" "1 plan 3,run 3,"
+check "fit: a failed deployment is reported as before" fit_logged "(nomad job run exit 1) Deployment failed"
+
+fit_reset
+fit_nodes ready down ready
+mv "$FIT/nodes" "$FIT/lose"
+fit_nodes ready ready ready
+fit_run
+check "fit: a client lost mid-deploy leads to a new plan" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,plan 2,run 2,"
+check "fit: the lost client is announced" fit_logged "a client went away during the deployment"
+
+fit_reset
+fit_nodes ready down ready
+mv "$FIT/nodes" "$FIT/lose"
+fit_nodes ready ready ready
+: >"$FIT/lose-always"
+FIT_TEST_TIMEOUT=2 fit_run
+check "fit: a deploy that outlasts the limit fails" assert_eq "${fit_rc} ${fit_calls}" "1 plan 3,run 3,plan 2,run 2,"
+check "fit: the limit is reported" fit_logged "deployment failed: nomad_jobs/scrapjack/fit.nomad.hcl (stopped waiting after 2s"
+
+fit_reset
+: >"$FIT/hang"
+write_job "nomad_jobs/tailscale/fit.nomad.hcl" 'job "later" { group "g" {} }'
+FIT_TEST_TIMEOUT=1 fit_run
+check "fit: the limit stops reconcile like any failed deployment" assert_eq "${fit_rc} ${fit_calls}" "1 plan 3,run 3,"
+rm -rf "$TMP/tree/nomad_jobs/tailscale"
+
+fit_reset
+fit_job 'fit_count_to_nodes = "true"' 'count = 2'
+fit_run
+check "fit: two count lines are refused" assert_eq "${fit_rc} ${fit_calls}" "1 "
+fit_job '# fit_count_to_nodes = "true"'
+: >"$FIT/nodes-fail"
+fit_run
+check "fit: a job without the key reads no clients" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,"
+fit_job 'version = "1"' $'meta {\n      fit_count_to_nodes = "true"\n    }'
+fit_off() { ! fits_count "$TMP/tree/nomad_jobs/scrapjack/fit.nomad.hcl"; }
+check "fit: only job-level meta opts in" fit_off
+rm -rf "$TMP/tree/nomad_jobs"
+
 WF="$ROOT/.github/workflows/reconcile.yml"
 check "workflow has no pull_request" bash -c "! grep -q pull_request '$WF'"
 check "workflow is self-hosted" grep -q 'self-hosted, homelab' "$WF"
@@ -674,7 +858,8 @@ check "render serves only grafana, prometheus, and scrapjack" remaining_sites
 check "tailscale-proxy runs only render and caddy" assert_eq \
   "$(sed -n 's/^[[:space:]]*task[[:space:]]*"\([^"]*\)".*/\1/p' "$TS" | tr '\n' ' ')" "render caddy "
 
-# Renders with the game service missing, then present, then missing again.
+# The game site never depends on the game service, so a restarting game
+# server leaves the Caddyfile unchanged.
 game_site_case() {
   TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
 import importlib.util, sys
@@ -682,27 +867,24 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
 r = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r)
-missing = {"scrapjack"}
+services = {"grafana": ("10.0.0.1", 3000), "prometheus": ("10.0.0.1", 9090)}
+asked = []
 
 def svc(name):
-    if name in missing:
+    asked.append(name)
+    if name not in services:
         raise RuntimeError(f"no instances for {name}")
-    return ("10.0.0.2", 20000) if name == "scrapjack" else ("10.0.0.1", 8080)
+    return services[name]
 
 r.svc = svc
 before = r.render()
-assert "bind tailscale/scrapjack" not in before
-assert "bind tailscale/grafana" in before
-missing.clear()
-up = r.render()
-assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n" in up
-assert "  reverse_proxy 10.0.0.2:20000 {\n" in up
-assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in up
-missing.add("scrapjack")
-after = r.render()
-assert after == up
+assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n" in before
+assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in before
+services["scrapjack"] = ("10.0.0.2", 20000)
+assert r.render() == before
+assert "scrapjack" not in asked
 # The other sites stay required.
-missing.add("grafana")
+del services["grafana"]
 try:
     r.render()
 except RuntimeError:
@@ -710,14 +892,15 @@ except RuntimeError:
 sys.exit("a missing grafana service must still fail the render")
 PY
 }
-check "a missing game service leaves the other sites alone" game_site_case
+check "the game site does not depend on the game service" game_site_case
 check "caddy gets the game site's auth key" grep -qxF 'TS_AUTHKEY_SCRAPJACK={{ .TS_AUTHKEY_SCRAPJACK }}' "$TS"
 check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' -e '\${' -e '%{' '$RENDER_DIR/render.py'"
 
-# The game site's own limits. The other sites keep the plain proxy block.
+# The game site's own limits and routes. The other sites keep the plain
+# proxy block.
 game_site_limits() {
   TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
-import importlib.util, sys
+import importlib.util, re, sys
 
 spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
 r = importlib.util.module_from_spec(spec)
@@ -731,18 +914,49 @@ assert own < caddy.index("  servers {\n    protocols h1 h2\n  }\n")
 head, game = caddy.split("https://scrapjack.example.ts.net {\n")
 assert "https://grafana.example.ts.net {\n  bind tailscale/grafana\n  reverse_proxy 10.0.0.2:20000\n}\n" in head
 assert "request_body" not in head
-lines = [line.strip() for line in game.splitlines()]
-for want in ("@health path /healthz /healthz/*", "respond 404", "request_body {", "max_size 64KiB",
-             "header_up X-Real-IP {remote_host}", "header_up -Forwarded", "header_up -X-SJ-Proxy",
-             "-Server", "dial_timeout 3s", "response_header_timeout 30s"):
-    assert want in lines, want
+
+# Limits and response headers sit at the top of the site, above every route.
+top = game.split("  handle_path ")[0]
+for want in ("  @hidden path /healthz /healthz/* /peer /peer/*\n  handle @hidden {\n    respond 404\n  }\n",
+             "  request_body {\n    max_size 64KiB\n  }\n",
+             "  header {\n    -Server\n    -X-Powered-By\n  }\n",
+             "  header ?X-Content-Type-Options nosniff\n",
+             "  header ?Referrer-Policy same-origin\n",
+             "  header ?X-Frame-Options SAMEORIGIN\n"):
+    assert want in top, want
+
+shared = ["header_up X-Real-IP {remote_host}", "header_up -Forwarded", "header_up -X-Client-IP",
+          "header_up -X-Cluster-Client-IP", "header_up -True-Client-IP", "header_up -CF-Connecting-IP",
+          "header_up -Fastly-Client-IP", "header_up -X-SJ-*", "header_up -Tailscale-*",
+          "stream_close_delay 1h", "transport http {", "dial_timeout 3s", "response_header_timeout 30s", "}"]
+front = ["lb_policy first", "lb_try_duration 5s", "fail_duration 10s", "max_fails 1",
+         "health_uri /healthz", "health_interval 3s", "health_timeout 2s", "health_fails 2"]
+proxies = [(m.group(2).split(), [l.strip() for l in m.group(3).splitlines()])
+           for m in re.finditer(r"^( *)reverse_proxy ([^\n]*) \{\n(.*?)^\1\}$", game, re.M | re.S)]
+ups = list(r.GAME_UPSTREAMS)
+assert len(ups) == 3 and game.count("reverse_proxy") == len(proxies) == 4
+assert proxies == [([u], shared) for u in ups] + [(ups, front + shared)], proxies
+
+# Each numbered path takes only WebSocket upgrades to a room on that server.
+routes = re.findall(r"^  handle_path /n/(\d)/\* \{\n(.*?)^  \}$", game, re.M | re.S)
+assert [n for n, _ in routes] == ["1", "2", "3"]
+for n, body in routes:
+    lines = [l.strip() for l in body.splitlines()]
+    assert lines[:8] == [f"@room{n} {{", "method GET", 'header_regexp Connection "(?i)(^|[ ,])upgrade($|[ ,])"',
+                         "header_regexp Upgrade (?i)^websocket$",
+                         "path_regexp ^/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}$",
+                         "not path /healthz/* /peer/*", "}", f"handle @room{n} {{"], lines[:8]
+    assert lines[8] == f"reverse_proxy {ups[int(n) - 1]} {{"
+    assert lines[-3:] == ["handle {", "respond 404", "}"]
+assert "  @nodes path /n /n/*\n  handle @nodes {\n    respond 404\n  }\n\n  handle {\n    reverse_proxy " in game
+
 # These would close or stall live WebSockets.
 for line in caddy.splitlines():
     word = (line.split() or [""])[0]
     assert word not in ("stream_timeout", "read_timeout", "write_timeout", "write", "max_conns_per_host", "trusted_proxies"), line
 PY
 }
-check "game site has its own limits" game_site_limits
+check "game site has its own limits on every route" game_site_limits
 
 GAME="$ROOT/nomad_jobs/scrapjack/scrapjack.nomad.hcl"
 # Value of one key in the game task's env block, without quotes.
@@ -811,13 +1025,84 @@ game_owns_port() {
 }
 check "scrapjack has its own port outside the dynamic range" game_owns_port
 
-check "scrapjack runs one group match at a time" game_env_is "$GAME" MAX_RAIDS 1
+check "each scrapjack copy runs two group matches at a time" game_env_is "$GAME" MAX_RAIDS 2
+check "each scrapjack copy holds six rooms" game_env_is "$GAME" MAX_ROOMS 6
 
-# The server builds its maps before it listens: about 21 s under the task's
-# CPU share and about 47 s under half of it. Succeeds when the boot fits
+# SJ_PEERS, the proxy's upstreams and the client addresses that Prometheus
+# scrapes must be the same list. The order is the server numbering.
+game_peers_agree() {
+  TS_TAILNET="$(sed -n 's/^[[:space:]]*TS_TAILNET[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' "$TS")" \
+    timeout 30 python3 - "$1" "$RENDER_DIR" "$ROOT/nomad_jobs/observability/prometheus.nomad.hcl" "$ROOT/bootstrap/inventory.yml" <<'PY'
+import importlib.util, re, sys
+
+job, render, prom, inventory = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("render", render + "/render.py")
+r = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(r)
+body = "".join(l for l in open(job) if not l.lstrip().startswith(("#", "//")))
+
+def one(pattern):
+    hits = re.findall(pattern, body, re.M)
+    if len(hits) != 1:
+        sys.exit(f"want one match of {pattern}, found {len(hits)}")
+    return hits[0]
+
+def env(key):
+    one(rf"\b{key}\b")
+    return one(rf'^\s*{key}\s*=\s*"([^"]*)"')
+
+clients = re.findall(r"^\s*(pinode\d+):", open(inventory).read().split("nomad_clients:")[1], re.M)
+address = {node: ip for ip, node in re.findall(r'targets: \["([0-9.]+):9100"\]\s*labels:\s*node: "([^"]+)"', open(prom).read())}
+port = one(r"^\s*static\s*=\s*(\d+)")
+want = [f"{address[c]}:{port}" for c in sorted(clients)]
+if len(want) < 2:
+    sys.exit("found fewer than two clients")
+for name, got in (("SJ_PEERS", env("SJ_PEERS").split(",")), ("proxy upstreams", list(r.GAME_UPSTREAMS))):
+    if got != want:
+        sys.exit(f"{name} {got} differ from the clients {want}")
+site = r.game_site()
+for n, u in enumerate(want, 1):
+    if not re.search(rf"handle_path /n/{n}/\* \{{\n(?:(?!handle_path).)*?reverse_proxy {re.escape(u)} \{{", site, re.S):
+        sys.exit(f"/n/{n}/ does not lead to {u}")
+
+if one(r"^\s*count\s*=\s*(\d+)") != str(len(want)):
+    sys.exit("count differs from the number of servers")
+one(r'^\s*operator\s*=\s*"distinct_hosts"\s*\n\s*value\s*=\s*"true"')
+if env("SJ_SELF") != "${attr.unique.network.ip-address}":
+    sys.exit("SJ_SELF must be the client's address")
+if env("SJ_PUBLIC") != f"https://scrapjack.{r.TAILNET}/n/{{n}}":
+    sys.exit("SJ_PUBLIC must be the /n/{n} path of the game site")
+PY
+}
+check "scrapjack peers, proxy upstreams and client addresses agree" game_peers_agree "$GAME"
+game_peers_rejected() { ! cmp -s "$GAME" "$1" && ! game_peers_agree "$1" 2>/dev/null; }
+sed -E 's/(SJ_PEERS *= *")([^,]*),([^,]*),/\1\3,\2,/' "$GAME" >"$TMP/game-order.hcl"
+sed -E 's/(SJ_PEERS *= *"[^"]*):[0-9]+"/\1:18481"/' "$GAME" >"$TMP/game-port.hcl"
+sed 's/count *=.*/count = 2/' "$GAME" >"$TMP/game-count.hcl"
+sed 's/distinct_hosts/distinct_property/' "$GAME" >"$TMP/game-hosts.hcl"
+sed 's/SJ_SELF *=.*/SJ_SELF = "${NOMAD_IP_http}"/' "$GAME" >"$TMP/game-self.hcl"
+sed 's|/n/{n}|/s/{n}|' "$GAME" >"$TMP/game-public.hcl"
+check "scrapjack peers in another order are rejected" game_peers_rejected "$TMP/game-order.hcl"
+check "a scrapjack peer on another port is rejected" game_peers_rejected "$TMP/game-port.hcl"
+check "a scrapjack count unlike the peers is rejected" game_peers_rejected "$TMP/game-count.hcl"
+check "scrapjack copies sharing a client are rejected" game_peers_rejected "$TMP/game-hosts.hcl"
+check "another SJ_SELF is rejected" game_peers_rejected "$TMP/game-self.hcl"
+check "another SJ_PUBLIC path is rejected" game_peers_rejected "$TMP/game-public.hcl"
+
+# The release script raises one image line in this job, group and task.
+check "scrapjack keeps its names and one image line" assert_eq \
+  "$(grep -oE '^[[:space:]]*(job|group|task) "[^"]*"|^[[:space:]]*image[[:space:]]*=' "$GAME" | awk '{$1=$1} 1' | tr '\n' ' ')" \
+  'job "scrapjack" group "game" task "server" image = '
+check "scrapjack fits its count to the available clients" fits_count "$GAME"
+check "scrapjack's count and datacenter can be read" assert_eq "$(fit_count_of "$GAME") $(fit_datacenters "$GAME")" "3 homelab"
+check "ci-reconcile can read nodes" assert_eq "$(awk '/^node \{/ { getline; print $3 }' "$ROOT/nomad_acl/policies/ci-reconcile.hcl")" '"read"'
+
+# The server builds its maps before it listens: about 21 s under a 1500 MHz
+# share and about 47 s under half of it. Succeeds when the boot fits
 # inside every deadline of the job.
 game_boot_fits() {
-  timeout 30 python3 - "$1" <<'PY'
+  # shellcheck disable=SC2031
+  timeout 30 python3 - "$1" "$FIT_RUN_TIMEOUT" <<'PY'
 import re, sys
 
 # Each `key = value` by the path of the blocks around it, such as
@@ -856,6 +1141,10 @@ if healthy < grace + interval + settle:
     sys.exit(f"healthy_deadline of {healthy} s does not cover grace, one check and min_healthy_time")
 if progress <= healthy:
     sys.exit("progress_deadline must exceed healthy_deadline")
+# Reconcile must outwait every copy in turn and a failed last copy.
+copies = int(vals.get("job/group/count", "1"))
+if int(sys.argv[2]) <= (copies - 1) * healthy + progress:
+    sys.exit("reconcile stops waiting before the deployment can finish")
 PY
 }
 check "scrapjack deadlines leave time for the boot" game_boot_fits "$GAME"
@@ -868,6 +1157,8 @@ check "scrapjack with a short grace is rejected" game_boot_rejected "$TMP/game-g
 check "scrapjack with a short healthy_deadline is rejected" game_boot_rejected "$TMP/game-healthy.hcl"
 check "scrapjack with a short progress_deadline is rejected" game_boot_rejected "$TMP/game-progress.hcl"
 check "scrapjack with a group service is rejected" game_boot_rejected "$TMP/game-group.hcl"
+sed 's/progress_deadline *=.*/progress_deadline = "25m"/' "$GAME" >"$TMP/game-long.hcl"
+check "scrapjack deadlines beyond reconcile's limit are rejected" game_boot_rejected "$TMP/game-long.hcl"
 
 # Body of a workflow step's `run: |` block, dedented.
 workflow_step_script() {

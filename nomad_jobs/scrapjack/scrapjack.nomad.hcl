@@ -1,4 +1,5 @@
-# Game server. One process serves the game and runs the matches in memory.
+# Game servers. Each client runs one copy. Every copy serves the game and
+# runs its own matches in memory.
 # Needs nomad/jobs/scrapjack/game/server with items username and token
 # (a read-only registry token). Bump the numeric image tag to release.
 job "scrapjack" {
@@ -6,17 +7,27 @@ job "scrapjack" {
   namespace   = "default"
 
   meta {
-    version = "2026-12-31-v1"
+    version = "2027-01-01-v1"
+    # A rolling update stalls while one copy has no client to run on.
+    # scripts/reconcile-nomad.sh lowers count to the number of available
+    # clients. The missing copy returns on the next reconcile after the
+    # client is back.
+    fit_count_to_nodes = "true"
   }
 
   group "game" {
-    # Matches live in this one process.
-    count = 1
+    # One copy for each entry of SJ_PEERS.
+    count = 3
+
+    constraint {
+      operator = "distinct_hosts"
+      value    = "true"
+    }
 
     network {
       mode = "bridge"
-      # A fixed port outside Nomad's dynamic range (20000-32000), so no other
-      # job is handed this port while tailscale-proxy still points at it.
+      # A fixed port outside Nomad's dynamic range (20000-32000). The other
+      # copies and tailscale-proxy reach each copy at this fixed address.
       port "http" {
         static = 18480
         to     = 8080
@@ -36,9 +47,10 @@ job "scrapjack" {
     }
 
     task "server" {
-      driver         = "docker"
-      kill_timeout   = "10s"
-      shutdown_delay = "5s"
+      driver = "docker"
+      # No shutdown_delay. Nothing reads this job's service entry, so the
+      # delay would only keep sending players to a copy about to stop.
+      kill_timeout = "10s"
 
       # Read once at task start for the image pull. Not in the container env.
       secret "ghcr" {
@@ -47,7 +59,7 @@ job "scrapjack" {
       }
 
       config {
-        image           = "ghcr.io/djschnei21/scrapjack:0.3.1"
+        image           = "ghcr.io/djschnei21/scrapjack:0.4.0"
         ports           = ["http"]
         init            = true
         readonly_rootfs = true
@@ -93,11 +105,22 @@ job "scrapjack" {
 
         # The image leaves multiplayer off unless this is set.
         SJ_MULTIPLAYER = "1"
-        MAX_ROOMS      = "6"
-        # Group matches running at once. One beside five duels uses about
+        # Limits for each copy.
+        MAX_ROOMS = "6"
+        # Group matches running at once. Two beside four duels use about
         # half of this task's CPU. "0" turns group matches off.
-        MAX_RAIDS       = "1"
+        MAX_RAIDS       = "2"
         ALLOWED_ORIGINS = "https://scrapjack.whale-sidewinder.ts.net"
+
+        # pinode2, pinode3 and pinode4. The position is the server number.
+        # Keep this list and its order equal to GAME_UPSTREAMS in
+        # tailscale-proxy.
+        SJ_PEERS = "192.168.68.51:18480,192.168.68.64:18480,192.168.68.52:18480"
+        # The address Nomad gives this client's mapped ports: the first IPv4
+        # address on the interface of the default route.
+        SJ_SELF = "${attr.unique.network.ip-address}"
+        # Where players reach each copy through tailscale-proxy.
+        SJ_PUBLIC = "https://scrapjack.whale-sidewinder.ts.net/n/{n}"
 
         # Peers whose X-Forwarded-For is believed. tailscale-proxy can run on
         # any client. From another client the container sees that client's
@@ -123,10 +146,10 @@ job "scrapjack" {
           # A hung event loop keeps the process alive. Restart after about a
           # minute of failed checks, so a short stall does not end matches.
           #
-          # The server builds its maps before it listens. Under this task's
-          # CPU share that takes about 21 s, about 47 s with half the share
-          # and about 93 s with a quarter. Three minutes leaves room for a
-          # busy host and for more maps later.
+          # The server builds its maps before it listens. Under a 1500 MHz
+          # share that took about 21 s, about 47 s with half of it and about
+          # 93 s with a quarter. Three minutes leaves room for a busy host
+          # and for more maps later.
           check_restart {
             limit = 6
             grace = "3m"
@@ -135,7 +158,8 @@ job "scrapjack" {
       }
 
       resources {
-        cpu        = 1500
+        # One core of a Pi 5.
+        cpu        = 2400
         memory     = 512
         memory_max = 1024
       }

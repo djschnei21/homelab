@@ -12,7 +12,7 @@ This homelab uses HashiCorp Nomad to run the Scrapjack game server and its suppo
 - 3 Nomad clients (pinode2, pinode3, pinode4) running Docker
 
 **Services:**
-- Scrapjack - stateless game server on static port 18480 (default namespace)
+- Scrapjack - three copies of the game server, one per client, on static port 18480 (default namespace)
 - tailscale-proxy - Caddy sites for Grafana, Prometheus, and Scrapjack on the tailnet
 - Prometheus + Grafana - Metrics collection and visualization (default namespace)
 - Node Exporter - OS-level metrics from each client node (system job)
@@ -76,7 +76,7 @@ needs cache or headroom above that peak. A job with `memory_max` is rejected
 while oversubscription is off. Turning it on does nothing to a task that leaves
 `memory_max` unset.
 
-Scrapjack reserves 512 MB with a 1024 MB ceiling. Prometheus reserves
+Each Scrapjack copy reserves 2400 MHz and 512 MB with a 1024 MB ceiling. Prometheus reserves
 256 MB with a 512 MB ceiling. Grafana reserves 512 MB with a 768 MB ceiling.
 Keep enough unreserved memory on the other clients that a drain can move the
 largest group.
@@ -141,9 +141,39 @@ effect at the next reboot. When the block changes, the role creates
 exists, so Monday's run applies the curve. The role runs only where
 `/proc/device-tree/model` starts with `Raspberry Pi 5`.
 
+## Scrapjack
+
+The `scrapjack` job runs three identical copies, one per client. Each copy holds up to
+6 rooms and runs up to 2 group matches. A match lives in the memory of one copy.
+
+`SJ_PEERS` in the job and `GAME_UPSTREAMS` in `tailscale-proxy` list pinode2, pinode3
+and pinode4 in that order. The position is the server number. Each copy finds itself
+through `SJ_SELF`, the address Nomad detected on its client. When a client's address
+changes, update both lists, `TRUSTED_PROXIES` and the Prometheus targets together.
+`scripts/reconcile-nomad_test.sh` checks that they agree.
+
+The proxy sends match connections under `/n/<number>/` to that server and everything
+else to the first healthy server. It hides `/healthz` and `/peer`. The addresses are
+fixed, so restarting a game server does not reload Caddy.
+
+**Deploys with a client missing.** Nomad updates one copy at a time. If a copy has no
+client to run on, that update stalls. The job sets `fit_count_to_nodes = "true"` in
+`meta`, so `scripts/reconcile-nomad.sh` lowers `count` to the number of ready, eligible
+clients (at least 1) before it plans. If a client goes away during the deploy, the
+script plans again with the lower count. It stops waiting after 30 minutes.
+
+The missing copy returns on the next reconcile after the client is back. To bring it
+back sooner, run the reconcile workflow by hand:
+```bash
+gh workflow run reconcile.yml --ref main
+```
+A manual `nomad job run` of this file skips that handling. Use the workflow while a
+client is unavailable.
+
 ## Key Patterns
 
-- Services discover each other via Nomad service templates using `nomadService` lookups
+- Services discover each other via Nomad service templates using `nomadService` lookups.
+  Scrapjack copies and their proxy site use fixed addresses.
 - Secrets stored in Nomad variables and accessed via `nomadVar` at the consuming task's path,
   `nomad/jobs/<job>/<group>/<task>`. A workload identity reads only its job, group, and task
   paths without a policy, and a job or group path is readable by every task under it.
@@ -178,6 +208,9 @@ The playbook handles rolling updates safely:
 3. Server patched last with health verification
 
 Nodes only reboot when `/var/run/reboot-required` exists or packages changed.
+
+Draining a client stops its Scrapjack copy and ends the matches on it. The copy has
+nowhere else to run and starts again when the client is back.
 
 ## Rebalancing Jobs
 
