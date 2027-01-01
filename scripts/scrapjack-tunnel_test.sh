@@ -17,6 +17,8 @@ TAIL = "nomad_jobs/tailscale/tailscale-proxy.nomad.hcl"
 PROM = "nomad_jobs/observability/prometheus.nomad.hcl"
 HOSTFILE = "nomad_jobs/tunnel/hostname"
 SHARED = "nomad_jobs/shared/game_routes.py"
+DASHBOARDS = "grafana/dashboards"
+DASH = f"{DASHBOARDS}/scrapjack.json"
 
 passed = failed = 0
 
@@ -266,7 +268,7 @@ def _():
             p = os.path.relpath(os.path.join(d, f), ROOT)
             if p != HOSTFILE:
                 assert host not in read(p), f"{p} repeats the hostname"
-    for p in ("AGENTS.md", "grafana/dashboards/infrastructure.json", "scripts/reconcile-nomad.sh"):
+    for p in ("AGENTS.md", *(f"{DASHBOARDS}/{f}" for f in sorted(os.listdir(os.path.join(ROOT, DASHBOARDS)))), "scripts/reconcile-nomad.sh"):
         assert host not in read(p), f"{p} repeats the hostname"
 
 @check("reconcile and render accept the same hostnames")
@@ -472,27 +474,68 @@ def _():
     calls = set(re.findall(r"(?:\{\{-?\s*|\(|:=\s*)([A-Za-z]\w*)", data))
     assert calls <= {"if", "range", "end", "and", "eq", "ge", "le", "printf", "regexMatch", "nomadService", "add", "parseInt", "trimPrefix"}, calls
 
+def exprs_of(panels):
+    return [t["expr"] for p in panels for t in p.get("targets", [])]
+
+@check("grafana loads every dashboard")
+def _():
+    task = block(P, 'task "grafana"')
+    loaded = {val(b, "data"): b for b in blocks(task, "template") if val(b, "data").startswith("file(")}
+    files = sorted(os.listdir(os.path.join(ROOT, DASHBOARDS)))
+    assert set(loaded) == {f'file("{DASHBOARDS}/{f}")' for f in files}, set(loaded)
+    uids = []
+    for f in files:
+        b = loaded[f'file("{DASHBOARDS}/{f}")']
+        assert val(b, "destination") == f"local/provisioning/dashboards/{f}"
+        raw = read(f"{DASHBOARDS}/{f}")
+        assert val(b, "left_delimiter") not in raw and val(b, "right_delimiter") not in raw, f
+        dash = json.loads(raw)
+        uids.append(dash["uid"])
+        ids = [p["id"] for p in dash["panels"]]
+        assert len(ids) == len(set(ids)), f
+        cells = set()
+        for p in dash["panels"]:
+            g = p["gridPos"]
+            assert g["x"] + g["w"] <= 24
+            mine = {(x, y) for x in range(g["x"], g["x"] + g["w"]) for y in range(g["y"], g["y"] + g["h"])}
+            assert not cells & mine, p["title"]
+            cells |= mine
+    assert len(uids) == len(set(uids))
+    for f in files:
+        for link in json.loads(read(f"{DASHBOARDS}/{f}")).get("links", []):
+            assert link["url"].removeprefix("/d/") in uids, link["url"]
+
 @check("the dashboard shows game and tunnel metrics")
 def _():
-    raw = read("grafana/dashboards/infrastructure.json")
-    assert "[[" not in raw and "]]" not in raw
-    panels = json.loads(raw)["panels"]
-    ids = [p["id"] for p in panels]
-    assert len(ids) == len(set(ids))
-    exprs = " ".join(t["expr"] for p in panels for t in p.get("targets", []))
+    exprs = " ".join(exprs_of(json.loads(read(DASH))["panels"]))
     for m in ("scrapjack_players", "scrapjack_rooms", "scrapjack_refused_total", "scrapjack_cooldowns_total", "scrapjack_cooldowns_active",
               "scrapjack_kicked_total", "cloudflared_tunnel_total_requests", "cloudflared_tunnel_request_errors",
-              "cloudflared_tunnel_response_by_code", "cloudflared_tunnel_ha_connections"):
+              "cloudflared_tunnel_response_by_code", "cloudflared_tunnel_ha_connections",
+              "nomad_client_allocs_cpu_total_ticks", "nomad_client_allocs_memory_usage"):
         assert m + "{" in exprs, m
     # Every server reports the same shared cooldowns.
-    assert re.findall(r"(\w+)\(scrapjack_cooldowns_active", exprs) == ["max", "max"]
-    cells = set()
-    for p in panels:
-        g = p["gridPos"]
-        assert g["x"] + g["w"] <= 24
-        mine = {(x, y) for x in range(g["x"], g["x"] + g["w"]) for y in range(g["y"], g["y"] + g["h"])}
-        assert not cells & mine, p["title"]
-        cells |= mine
+    assert exprs.count("scrapjack_cooldowns_active") == exprs.count("max(scrapjack_cooldowns_active")
+    # Only these reasons exist.
+    known = {"refused": {"rooms", "players", "seats", "rate", "barred", "removed", "full", "overload", "name"},
+             "kicked": {"flood", "invalid", "unfair", "removed", "unready"}}
+    for kind, reasons in re.findall(r'scrapjack_(refused|kicked)_total\{[^}]*reason=~?"([^"]+)"', exprs):
+        assert set(reasons.split("|")) <= known[kind], (kind, reasons)
+    bridge = json.loads(read("bootstrap/nomad/roles/sj_firewall/files/config.json"))["game"]["bridge"]
+    assert set(re.findall(r'device="([^"]+)"', exprs)) == {bridge}
+
+@check("the dashboard agrees with the game job")
+def _():
+    panels = json.loads(read(DASH))["panels"]
+    exprs = " ".join(exprs_of(panels))
+    servers, rooms = int(val(G, "count")), int(val(G, "MAX_ROOMS"))
+    assert set(re.findall(r"(\d+) \* count\(scrapjack_rooms", exprs)) == {str(rooms)}
+    want = {str(i) for i in range(1, servers + 1)}
+    assert set(re.findall(r'server="(\d+)"', exprs)) == want
+    assert set(re.findall(r'"server", "(\d+)"', exprs)) == want
+    by_title = {p["title"]: p["fieldConfig"]["defaults"] for p in panels if "fieldConfig" in p}
+    assert by_title["Servers Up"]["unit"].endswith(f"/ {servers}")
+    assert by_title["Servers Up"]["thresholds"]["steps"][-1]["value"] == servers
+    assert by_title["Room Use by Server"]["max"] == rooms
 
 # ---- real Caddy
 
