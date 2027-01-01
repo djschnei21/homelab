@@ -25,18 +25,25 @@ Datacenter `homelab`. pinode1 is the Nomad server. pinode2, pinode3, and pinode4
 | `democratic-csi-iscsi-nodes` | `default` | `nomad_jobs/plugins/democratic-csi-iscsi-nodes.nomad.hcl` | CSI node plugin |
 | `scrapjack` | `default` | `nomad_jobs/scrapjack/scrapjack.nomad.hcl` | game server, group `game` with one copy per client, task `server` |
 | `tailscale-proxy` | `default` | `nomad_jobs/tailscale/tailscale-proxy.nomad.hcl` | group `proxy`: `render` and `caddy`, serving the grafana, prometheus, and scrapjack sites |
+| `scrapjack-tunnel` | `default` | `nomad_jobs/tunnel/scrapjack-tunnel.nomad.hcl` | group `edge` with two copies: `render`, `caddy`, and `cloudflared`, serving scrapjack to the internet |
 
-`scripts/reconcile-nomad.sh` reads the namespace from the job file, else from the directory (observability, plugins, scrapjack, and tailscale → `default`). Namespace `bitcoin` (`nomad_namespaces/bitcoin-ns.nomad.hcl`) holds only the volumes of the retired `bitcoin-stack` job.
+`scripts/reconcile-nomad.sh` reads the namespace from the job file, else from the directory (observability, plugins, scrapjack, tailscale, and tunnel → `default`). Namespace `bitcoin` (`nomad_namespaces/bitcoin-ns.nomad.hcl`) holds only the volumes of the retired `bitcoin-stack` job.
 
-Nomad service names: `prometheus`, `grafana`, `node-exporter`, `scrapjack`, `tailscale-proxy`.
+Nomad service names: `prometheus`, `grafana`, `node-exporter`, `scrapjack`, `tailscale-proxy`, `scrapjack-tunnel`.
 
 ## Discovery and secrets
 
-Grafana finds Prometheus with `{{ range nomadService "prometheus" }}` in a template in `nomad_jobs/observability/prometheus.nomad.hcl`. The `render` task in `nomad_jobs/tailscale/tailscale-proxy.nomad.hcl` reads `/v1/service/<name>` from the Nomad API for grafana and prometheus.
+Grafana finds Prometheus with `{{ range nomadService "prometheus" }}` in a template in `nomad_jobs/observability/prometheus.nomad.hcl`. The `render` task in `nomad_jobs/tailscale/tailscale-proxy.nomad.hcl` reads `/v1/service/<name>` for grafana, prometheus and scrapjack through Nomad's task API socket (`NOMAD_UNIX_ADDR`).
 
-The game servers have fixed addresses: `SJ_PEERS` in the `scrapjack` job and `GAME_UPSTREAMS` in the `render` task. Both list pinode2, pinode3 and pinode4 in that order, and `scripts/reconcile-nomad_test.sh` compares them with the client addresses in the Prometheus config. The proxy routes `/n/<number>/` to that server and the rest to the first healthy one.
+The game servers find each other and their proxy the same way. A template in `nomad_jobs/scrapjack/scrapjack.nomad.hcl` looks up `scrapjack`, `tailscale-proxy` and `scrapjack-tunnel` and writes `local/discovery`, the file named by `SJ_DISCOVERY`. Each copy's number is its allocation index plus one, published as the service tag `index=<n>`. `count` and `SJ_SERVERS` in that job and `GAME_SERVERS` in `nomad_jobs/shared/game_routes.py` must agree, and `scripts/reconcile-nomad_test.sh` checks that and rejects literal IP addresses in either job. Both proxies route `/n/<number>/` to that server and the rest to the first healthy one. Each joins that shared file with the `render.py` in its own directory.
 
-Secrets are Nomad variables, read in those templates with `nomadVar "nomad/jobs/<job>/<group>/<task>"`. A workload identity reads its own job, group, and task paths. Open the task that consumes the value; that path is the variable. `scrapjack` reads its registry login from the same kind of path through a `secret` block.
+Prometheus finds `scrapjack` and `scrapjack-tunnel` with `nomadService` in its scrape configuration. Their panels are in `grafana/dashboards/infrastructure.json`.
+
+Secrets are Nomad variables, read in those templates with `nomadVar "nomad/jobs/<job>/<group>/<task>"`. A workload identity reads its own job, group, and task paths. Open the task that consumes the value; that path is the variable. `scrapjack` reads its registry login from the same kind of path through a `secret` block. `scripts/scrapjack-secrets.sh` stores the tunnel token and the `PROXY_SECRET` shared by the game servers and both proxies.
+
+## Public access
+
+The public hostname is in `nomad_jobs/tunnel/hostname` alone. `scrapjack` and `scrapjack-tunnel` read it with `file()`, relative to the repo root. The two jobs use the networks `cni/sj-game` and `cni/sj-tunnel`. `scripts/scrapjack-tunnel_test.sh` covers the tunnel job, the hostname, the secrets' placement and the metrics.
 
 ## Storage
 
@@ -55,7 +62,7 @@ Policies live in `nomad_acl/policies/`: `ci-reconcile.hcl`, `ci-patch.hcl`, `sto
 
 A merge to `main` runs `.github/workflows/reconcile.yml`, which calls `scripts/reconcile-nomad.sh`. The script plans each `nomad_jobs/**/*.nomad.hcl` and submits a real diff. A memory or CPU decrease, or an image downgrade, needs a commit line `Allow-Resource-Decrease: <job>` on the branch. The PR body is not read.
 
-`scrapjack` sets `fit_count_to_nodes` in `meta`. For that job the script lowers `count` to the number of available clients and bounds the wait on the deployment. A missing copy returns on the next reconcile.
+`scrapjack` and `scrapjack-tunnel` set `fit_count_to_nodes` in `meta`. For those jobs the script lowers `count` to the number of available clients and bounds the wait on the deployment. `SJ_SERVERS` stays as it is. A missing copy returns on the next reconcile. `count = 0` switches the tunnel off.
 
 Host patching is `.github/workflows/patch-infra.yml`, `workflow_dispatch` only. The weekly start is the homelab-agent user timer `homelab-patch-dispatch.timer` (Monday 00:00 America/New_York). Units are in `bootstrap/homelab-agent/systemd/user/`. The playbook is `bootstrap/nomad/playbooks/patch_cluster.yml`.
 

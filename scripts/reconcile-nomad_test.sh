@@ -171,6 +171,7 @@ check "plugins directory default" assert_eq "$(namespace_for nomad_jobs/plugins/
 check "plugins controller directory default" assert_eq "$(namespace_for nomad_jobs/plugins/democratic-csi-iscsi-controller.nomad.hcl)" "default"
 check "scrapjack directory default" assert_eq "$(namespace_for nomad_jobs/scrapjack/scrapjack.nomad.hcl)" "default"
 check "tailscale directory default" assert_eq "$(namespace_for nomad_jobs/tailscale/tailscale-proxy.nomad.hcl)" "default"
+check "tunnel directory default" assert_eq "$(namespace_for nomad_jobs/tunnel/scrapjack-tunnel.nomad.hcl)" "default"
 
 write_job "nomad_jobs/tailscale/override.nomad.hcl" 'job "override" {
   namespace = "other"
@@ -615,6 +616,49 @@ check "fit: a job without the key reads no clients" assert_eq "${fit_rc} ${fit_c
 fit_job 'version = "1"' $'meta {\n      fit_count_to_nodes = "true"\n    }'
 fit_off() { ! fits_count "$TMP/tree/nomad_jobs/scrapjack/fit.nomad.hcl"; }
 check "fit: only job-level meta opts in" fit_off
+
+# count = 0 switches a job off.
+fit_job
+sed -i 's/count = 3/count = 0/' "$TMP/tree/nomad_jobs/scrapjack/fit.nomad.hcl"
+fit_reset
+fit_run
+check "fit: count 0 stays 0" assert_eq "${fit_rc} ${fit_calls}" "0 plan 0,run 0,"
+fit_nodes down down down
+fit_run
+check "fit: count 0 stays 0 with no clients" assert_eq "${fit_rc} ${fit_calls}" "0 plan 0,run 0,"
+
+# Jobs that read the public hostname.
+HOSTED='X = trimspace(file("nomad_jobs/tunnel/hostname"))'
+fit_job 'fit_count_to_nodes = "true"' "$HOSTED"
+mkdir -p "$TMP/tree/nomad_jobs/tunnel"
+mv "$TMP/tree/nomad_jobs/scrapjack/fit.nomad.hcl" "$TMP/tree/nomad_jobs/tunnel/fit.nomad.hcl"
+echo scrapjack.dev >"$TMP/tree/nomad_jobs/tunnel/hostname"
+fit_reset
+fit_run
+check "hostname: a real one starts the tunnel" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,"
+fit_nodes ready
+fit_run
+check "hostname: the tunnel fits the available clients" assert_eq "${fit_rc} ${fit_calls}" "0 plan 1,run 1,"
+fit_nodes ready ready ready
+for bad in "" "https://play.scrapjack.dev" "Play.Scrapjack.dev" "localhost" "10.0.0.1" "*.scrapjack.dev" "a.dev b.dev" $'a.dev\nb.dev' "a.dev:443" "-a.dev" "a.dev/x" 'a.dev"}'; do
+  printf '%s\n' "$bad" >"$TMP/tree/nomad_jobs/tunnel/hostname"
+  fit_run
+  check "hostname: '${bad//$'\n'/ }' is refused" assert_eq "${fit_rc} ${fit_calls}" "1 "
+done
+check "hostname: the refusal names the file" fit_logged "nomad_jobs/tunnel/hostname must hold one lowercase hostname"
+rm "$TMP/tree/nomad_jobs/tunnel/hostname"
+fit_run
+check "hostname: a missing file is refused" assert_eq "${fit_rc} ${fit_calls}" "1 "
+mv "$TMP/tree/nomad_jobs/tunnel/fit.nomad.hcl" "$TMP/tree/nomad_jobs/scrapjack/fit.nomad.hcl"
+echo scrapjack.dev >"$TMP/tree/nomad_jobs/tunnel/hostname"
+fit_run
+check "hostname: other readers start too" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,"
+echo 'not a host' >"$TMP/tree/nomad_jobs/tunnel/hostname"
+fit_run
+check "hostname: a bad one holds other readers too" assert_eq "${fit_rc} ${fit_calls}" "1 "
+fit_job 'fit_count_to_nodes = "true"' "# $HOSTED"
+fit_run
+check "hostname: a mention in a comment reads nothing" assert_eq "${fit_rc} ${fit_calls}" "0 plan 3,run 3,"
 rm -rf "$TMP/tree/nomad_jobs"
 
 WF="$ROOT/.github/workflows/reconcile.yml"
@@ -826,85 +870,354 @@ check "render task has an env workload identity" awk '
   in_id && /^[[:space:]]*\}/ { in_id = 0 }
   END { exit !found }
 ' "$TS"
-check "render reads NOMAD_TOKEN" grep -q 'TOKEN = os.environ.get("NOMAD_TOKEN", "")' "$TS"
-check "render sends the token on service lookups" grep -q 'headers={"X-Nomad-Token": TOKEN}' "$TS"
 
 RENDER_DIR="$TMP/render"
 mkdir -p "$RENDER_DIR"
-awk '
+# The files the render task joins, in that order.
+mapfile -t RENDER_PARTS < <(awk '
   /^[[:space:]]*task[[:space:]]+"/ { in_render = ($0 ~ /"render"/) }
-  in_render && /<<EOF$/ { in_data = 1; next }
-  in_data && /^EOF$/ { exit }
-  in_data { print }
-' "$TS" | sed 's/\$\${/${/g' >"$RENDER_DIR/render.py"
+  in_render && /^[[:space:]]*data[[:space:]]*=/ {
+    line = $0
+    while (match(line, /file\("[^"]*"\)/)) {
+      print substr(line, RSTART + 6, RLENGTH - 8)
+      line = substr(line, RSTART + RLENGTH)
+    }
+  }
+' "$TS")
+check "render joins the shared routes and its own script" assert_eq "${RENDER_PARTS[*]}" "nomad_jobs/shared/game_routes.py nomad_jobs/tailscale/render.py"
+for part in "${RENDER_PARTS[@]}"; do cat "$ROOT/$part"; echo; done >"$RENDER_DIR/render.py"
+check "render reads NOMAD_TOKEN" grep -q 'TOKEN = os.environ.get("NOMAD_TOKEN", "")' "$RENDER_DIR/render.py"
+check "render sends the token on service lookups" grep -q 'headers={"X-Nomad-Token": TOKEN}' "$RENDER_DIR/render.py"
+check "render reads services through the task API socket" grep -q 'API = os.environ.get("NOMAD_UNIX_ADDR", "")' "$RENDER_DIR/render.py"
+
+# Loads the render script with a fake service catalog. A value that is an
+# exception makes that lookup fail.
+cat >"$RENDER_DIR/fake.py" <<'PY'
+import importlib.util, os
+
+DIR = os.path.dirname(os.path.abspath(__file__))
+
+def load(path=DIR + "/render.py"):
+    spec = importlib.util.spec_from_file_location("render", path)
+    r = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(r)
+    return r
+
+def game(index, ip="10.0.0.2", port=20000, ident="a1", job="scrapjack", tags=None):
+    return {"ID": "_nomad-task-" + str(ident), "ServiceName": "scrapjack", "Namespace": "default",
+            "JobID": job, "AllocID": ident, "Tags": [f"index={index}"] if tags is None else tags,
+            "Address": ip, "Port": port}
+
+THREE = [game(0, "10.0.0.4", 20001, "c"), game(1, "10.0.0.2", 20002, "a"), game(2, "10.0.0.3", 20003, "b")]
+
+def catalog(r, servers=THREE):
+    cat = {"grafana": [{"Address": "10.0.0.1", "Port": 3000}],
+           "prometheus": [{"Address": "10.0.0.1", "Port": 9090}],
+           "scrapjack": list(servers)}
+    def instances(name):
+        got = cat[name]
+        if isinstance(got, Exception):
+            raise got
+        return got
+    r.instances = instances
+    return cat
+
+r = load()
+PY
+render_case() { TS_TAILNET=example.ts.net PYTHONPATH="$RENDER_DIR" timeout 30 python3 -B -; }
 
 # Renders with only the services that remain, so a lookup of any other
 # service fails the render.
 remaining_sites() {
-  TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
-import importlib.util, re, sys
-
-spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
-r = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(r)
-services = {"grafana": ("10.0.0.1", 3000), "prometheus": ("10.0.0.1", 9090), "scrapjack": ("10.0.0.2", 20000)}
-r.svc = services.__getitem__
+  render_case <<'PY'
+import re
+from fake import r, catalog
+cat = catalog(r)
 caddy = r.render()
-assert sorted(re.findall(r"bind tailscale/(\S+)", caddy)) == sorted(services), caddy
-assert sorted(re.findall(r"hostname (\S+)", caddy)) == sorted(services), caddy
+assert sorted(re.findall(r"bind tailscale/(\S+)", caddy)) == sorted(cat), caddy
+assert sorted(re.findall(r"hostname (\S+)", caddy)) == sorted(cat), caddy
 PY
 }
 check "render serves only grafana, prometheus, and scrapjack" remaining_sites
 check "tailscale-proxy runs only render and caddy" assert_eq \
   "$(sed -n 's/^[[:space:]]*task[[:space:]]*"\([^"]*\)".*/\1/p' "$TS" | tr '\n' ' ')" "render caddy "
 
-# The game site never depends on the game service, so a restarting game
-# server leaves the Caddyfile unchanged.
+# The lookup itself, against a fake Nomad on a unix socket.
+socket_case() {
+  render_case <<'PY'
+import http.server, json, socketserver, tempfile, threading
+from fake import r, THREE
+
+asked, answer = [], [200, THREE]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        asked.append((self.path, self.headers.get("X-Nomad-Token")))
+        body = answer[1] if isinstance(answer[1], bytes) else json.dumps(answer[1]).encode()
+        self.send_response(answer[0])
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+
+def fails(fn, *a):
+    try:
+        fn(*a)
+    except Exception:
+        return True
+    return False
+
+with tempfile.TemporaryDirectory(dir="/tmp") as d:
+    path = d + "/api.sock"
+    srv = socketserver.UnixStreamServer(path, H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    r.API, r.TOKEN = "unix://" + path, "fake"
+    assert r.instances("scrapjack") == THREE
+    assert asked == [("/v1/service/scrapjack?namespace=default", "fake")], asked
+    assert r.svc("scrapjack") == ("10.0.0.4", 20001)
+    answer[1] = []
+    assert r.instances("scrapjack") == [] and fails(r.svc, "grafana")
+    for status, body in ((403, []), (500, b"no leader"), (200, b"not json"), (200, None), (200, {"a": 1})):
+        answer[:] = [status, body]
+        assert fails(r.instances, "scrapjack"), (status, body)
+    srv.shutdown()
+    srv.server_close()
+    assert fails(r.instances, "scrapjack")
+for api in ("", "http://10.0.0.1:4646", "unix://relative"):
+    r.API = api
+    assert fails(r.main), api
+PY
+}
+check "render looks services up over the unix socket with its token" socket_case
+
+# The game site follows the catalog and stays up without servers.
 game_site_case() {
-  TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
-import importlib.util, sys
+  render_case <<'PY'
+import contextlib, io, re
+from fake import r, catalog, game, THREE
 
-spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
-r = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(r)
-services = {"grafana": ("10.0.0.1", 3000), "prometheus": ("10.0.0.1", 9090)}
-asked = []
+cat = catalog(r, [])
+empty = r.render()
+assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n" in empty
+assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in empty
+site = empty.split("https://scrapjack.example.ts.net {\n")[1]
+assert "reverse_proxy" not in site and "handle_path" not in site, site
+assert site.endswith("  @nodes path /n /n/*\n  handle @nodes {\n    respond 404\n  }\n\n  handle {\n    respond 503\n  }\n}\n"), site
+assert "  @hidden path /healthz /healthz/* /peer /peer/* /metrics /metrics/*\n" in site and "> 65536`\n  handle @oversized {" in site
 
-def svc(name):
-    asked.append(name)
-    if name not in services:
-        raise RuntimeError(f"no instances for {name}")
-    return services[name]
+# A gap in the numbers keeps each server under its own number.
+cat["scrapjack"] = [THREE[2], THREE[1]]
+site = r.render()
+assert re.findall(r"handle_path /n/(\d)/", site) == ["2", "3"]
+assert "    reverse_proxy 10.0.0.2:20002 10.0.0.3:20003 {\n" in site
 
-r.svc = svc
-before = r.render()
-assert "https://scrapjack.example.ts.net {\n  bind tailscale/scrapjack\n" in before
-assert "auth_key {env.TS_AUTHKEY_SCRAPJACK}\n      tags tag:scrapjack" in before
-services["scrapjack"] = ("10.0.0.2", 20000)
-assert r.render() == before
-assert "scrapjack" not in asked
-# The other sites stay required.
-del services["grafana"]
+# The same members in another order, or under another id, change nothing.
+cat["scrapjack"] = THREE
+full = r.render()
+cat["scrapjack"] = THREE[::-1]
+assert r.render() == full
+cat["scrapjack"] = [dict(s, AllocID="new" + s["AllocID"], ID="x") for s in THREE]
+assert r.render() == full
+
+# A failed lookup keeps the last servers and is logged once.
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    cat["scrapjack"] = RuntimeError("down")
+    for _ in range(20):
+        assert r.render() == full
+    cat["scrapjack"] = []
+    assert r.render() == empty
+assert len(out.getvalue().splitlines()) == 2, out.getvalue()
+
+# Untagged copies, as the release before discovery registers them.
+cat["scrapjack"] = [dict(game(0, "10.0.0.8", 18480), Tags=None), game(0, "10.0.0.9", 18480, tags=[]), THREE[1]]
+assert re.findall(r"handle_path /n/(\d)/", r.render()) == ["2"]
+PY
+}
+check "the game site follows the catalog and survives without servers" game_site_case
+
+# A missing grafana or prometheus must not hold back the game routes.
+other_sites_case() {
+  render_case <<'PY'
+import contextlib, io, re
+from fake import load, catalog, THREE
+
+def routes(text):
+    return re.findall(r"handle_path /n/(\d)/", text)
+
+for name, gone in (("grafana", []), ("prometheus", []), ("grafana", RuntimeError("down")), ("prometheus", RuntimeError("down"))):
+    r = load()
+    cat = catalog(r)
+    there, cat[name] = cat[name], gone
+    # With no address known yet, the render fails.
+    try:
+        r.render()
+        raise SystemExit(f"a missing {name} service must fail the first render")
+    except RuntimeError:
+        pass
+    cat[name] = there
+    full = r.render()
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cat[name] = gone
+        assert r.render() == full
+        cat["scrapjack"] = THREE[1:]
+        assert routes(r.render()) == ["2", "3"]
+        # The same holds after a restart of the render task.
+        again = load()
+        cat2 = catalog(again, THREE[:1])
+        cat2[name] = gone
+        cat2["scrapjack"] = RuntimeError("down")
+        again.recall(full)
+        assert again.render() == full
+        cat2["scrapjack"] = THREE[:1]
+        assert routes(again.render()) == ["1"]
+        cat[name] = [{"Address": "10.0.0.7", "Port": 1234}]
+        assert f"bind tailscale/{name}\n  reverse_proxy 10.0.0.7:1234\n" in r.render()
+    assert out.getvalue().count(f"{name} lookup works again") == 1, out.getvalue()
+PY
+}
+check "a missing grafana or prometheus keeps its address and game routes move on" other_sites_case
+
+first_lookup_case() {
+  render_case <<'PY'
+from fake import r, catalog
+cat = catalog(r)
+cat["scrapjack"] = RuntimeError("down")
 try:
     r.render()
 except RuntimeError:
-    sys.exit(0)
-sys.exit("a missing grafana service must still fail the render")
+    raise SystemExit(0)
+raise SystemExit("a failed first lookup must not render an empty site")
 PY
 }
-check "the game site does not depend on the game service" game_site_case
+check "a failed first game lookup writes nothing" first_lookup_case
+
+game_filter_case() {
+  render_case <<'PY'
+from fake import r, game
+one = [(2, "10.0.0.2:20000")]
+assert r.game_servers([game(1)]) == one
+assert r.game_servers([game(1, tags=["other", "index=1"])]) == one
+assert r.game_servers([game(0, port=1), game(2, port=65535)]) == [(1, "10.0.0.2:1"), (3, "10.0.0.2:65535")]
+bad = [game(1, job="other"), game(1, job=None), game(3), game(7), game(8), game(-1), game("01"), game("1 "),
+       game("1\n"), game("x"), game(""), game(1, tags=[]), game(1, tags=[None, 1]), game(1, tags="index=1"),
+       dict(game(1), Tags=None), None, "scrapjack", [], {}]
+bad += [game(1, ip=ip) for ip in ("", None, 5, "example.com", "10.0.0", "10.0.0.256", "010.0.0.2", "10.0.0.2\n",
+                                  " 10.0.0.2", "10.0.0.2 {", "10.0.0.2 10.0.0.3", "10.0.0.2:80", "unix//x", "::1", "{env.X}")]
+bad += [game(1, port=p) for p in (0, -1, 65536, "80", 80.0, True, None)]
+for b in bad:
+    assert r.game_servers([b]) == [], b
+    assert r.game_servers([b, game(1)]) == one, b
+PY
+}
+check "render keeps only well-formed game servers in range" game_filter_case
+
+game_duplicates_case() {
+  render_case <<'PY'
+import itertools
+from fake import r, game
+def both(entries, want):
+    for order in itertools.permutations(entries):
+        assert r.game_servers(list(order)) == want, (order, r.game_servers(list(order)))
+# Greatest id wins, compared as text.
+both([game(0, "10.0.0.9", ident="a"), game(0, "10.0.0.2", ident="b")], [(1, "10.0.0.2:20000")])
+both([game(0, "10.0.0.2", ident="9"), game(0, "10.0.0.3", ident="10")], [(1, "10.0.0.2:20000")])
+# Then the greatest address text.
+both([game(0, "10.0.0.9"), game(0, "10.0.0.10")], [(1, "10.0.0.9:20000")])
+# An unusable id counts as none.
+both([game(0, "10.0.0.9", ident="z z"), game(0, "10.0.0.2", ident="a")], [(1, "10.0.0.2:20000")])
+# A shared address stays with the lower number, after each number chose.
+both([game(2), game(1)], [(2, "10.0.0.2:20000")])
+both([game(0, ident="b"), game(1, ident="a"), game(1, "10.0.0.3", ident="0")], [(1, "10.0.0.2:20000")])
+both([game(0, ident="a"), game(0, "10.0.0.3", ident="b"), game(1)], [(1, "10.0.0.3:20000"), (2, "10.0.0.2:20000")])
+PY
+}
+check "render settles duplicate game servers as the servers do" game_duplicates_case
+
+# Runs main() for a few rounds.
+render_loop_case() {
+  render_case <<'PY'
+import contextlib, io, os, stat, tempfile
+from fake import r, catalog, THREE
+
+class Stop(BaseException):
+    pass
+
+def run(rounds, each=lambda i: None):
+    naps, out = [], io.StringIO()
+    def nap(s):
+        naps.append(s)
+        each(len(naps))
+        if len(naps) == rounds:
+            raise Stop
+    r.time.sleep = nap
+    with contextlib.redirect_stdout(out):
+        try:
+            r.main()
+        except Stop:
+            pass
+    return naps, out.getvalue().splitlines()
+
+with tempfile.TemporaryDirectory() as d:
+    r.API, r.CADDY = "unix:///unused", d + "/Caddyfile"
+    cat = catalog(r)
+    inodes = []
+    def each(i):
+        inodes.append(os.stat(r.CADDY).st_ino)
+        if i == 2:
+            cat["scrapjack"] = THREE[:1]
+    naps, log = run(4, each)
+    assert all(2 <= s <= 3 for s in naps), naps
+    assert inodes[0] == inodes[1] != inodes[2] == inodes[3], inodes
+    assert len(log) == 2 and os.listdir(d) == ["Caddyfile"], (log, os.listdir(d))
+    assert stat.S_IMODE(os.stat(r.CADDY).st_mode) == 0o644
+    # A restarted render leaves an unchanged file alone.
+    naps, log = run(2)
+    assert log == [] and os.stat(r.CADDY).st_ino == inodes[3]
+    # One missing service does not slow the polling.
+    cat["grafana"] = []
+    naps, log = run(5)
+    assert set(naps) == {r.POLL} and len(log) == 1, (naps, log)
+    # Repeated errors are quiet, slow down a little and keep the file.
+    r.errors.clear()
+    before, good = open(r.CADDY).read(), dict(cat, grafana=[{"Address": "10.0.0.1", "Port": 3000}])
+    down = {k: RuntimeError("down") for k in cat}
+    cat.update(down)
+    def heal(i):
+        if i == 30:
+            cat.update(good)
+    naps, log = run(32, heal)
+    assert len(log) == 6 and "error: down" in log[0] and "30 errors" in log[-1], log
+    assert r.POLL < max(naps) <= 10 and naps[-1] == r.POLL, naps
+    assert open(r.CADDY).read() == before
+    # A long outage is mentioned again now and then.
+    r.QUIET = 0
+    cat["grafana"] = []
+    naps, log = run(3)
+    assert len(log) == 3, log
+    # Before the first file, errors are quiet too.
+    os.unlink(r.CADDY)
+    r.QUIET, r.known_servers = 300, None
+    r.known_sites.clear()
+    r.errors.clear()
+    naps, log = run(5)
+    assert len(log) == 1 and log[0].startswith("render error") and not os.path.exists(r.CADDY), log
+PY
+}
+check "render polls often, replaces the file whole and logs errors sparingly" render_loop_case
 check "caddy gets the game site's auth key" grep -qxF 'TS_AUTHKEY_SCRAPJACK={{ .TS_AUTHKEY_SCRAPJACK }}' "$TS"
+check "caddy gets the proxy secret" grep -qxF 'PROXY_SECRET={{ .PROXY_SECRET }}' "$TS"
 check "render script has no template delimiters" bash -c "! grep -qF -e '[[' -e ']]' -e '\${' -e '%{' '$RENDER_DIR/render.py'"
 
 # The game site's own limits and routes. The other sites keep the plain
 # proxy block.
 game_site_limits() {
-  TS_TAILNET=example.ts.net timeout 30 python3 - "$RENDER_DIR" <<'PY'
-import importlib.util, re, sys
+  render_case <<'PY'
+import re
+from fake import r, catalog
 
-spec = importlib.util.spec_from_file_location("render", sys.argv[1] + "/render.py")
-r = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(r)
+catalog(r)
 r.svc = lambda name: ("10.0.0.2", 20000)
 caddy = r.render()
 assert caddy.count("{") == caddy.count("}")
@@ -913,12 +1226,13 @@ own = caddy.index("  servers tailscale/scrapjack:443 {\n    protocols h1 h2\n")
 assert own < caddy.index("  servers {\n    protocols h1 h2\n  }\n")
 head, game = caddy.split("https://scrapjack.example.ts.net {\n")
 assert "https://grafana.example.ts.net {\n  bind tailscale/grafana\n  reverse_proxy 10.0.0.2:20000\n}\n" in head
-assert "request_body" not in head
+assert "request_body" not in head and "@oversized" not in head
 
 # Limits and response headers sit at the top of the site, above every route.
 top = game.split("  handle_path ")[0]
-for want in ("  @hidden path /healthz /healthz/* /peer /peer/*\n  handle @hidden {\n    respond 404\n  }\n",
-             "  request_body {\n    max_size 64KiB\n  }\n",
+for want in ("  request_header -X-SJ-*\n",
+             "  @hidden path /healthz /healthz/* /peer /peer/* /metrics /metrics/*\n  handle @hidden {\n    respond 404\n  }\n",
+             "  handle @oversized {\n    respond 413\n  }\n",
              "  header {\n    -Server\n    -X-Powered-By\n  }\n",
              "  header ?X-Content-Type-Options nosniff\n",
              "  header ?Referrer-Policy same-origin\n",
@@ -927,13 +1241,13 @@ for want in ("  @hidden path /healthz /healthz/* /peer /peer/*\n  handle @hidden
 
 shared = ["header_up X-Real-IP {remote_host}", "header_up -Forwarded", "header_up -X-Client-IP",
           "header_up -X-Cluster-Client-IP", "header_up -True-Client-IP", "header_up -CF-Connecting-IP",
-          "header_up -Fastly-Client-IP", "header_up -X-SJ-*", "header_up -Tailscale-*",
+          "header_up -Fastly-Client-IP", "header_up -Tailscale-*", "header_up X-SJ-Proxy {env.PROXY_SECRET}",
           "stream_close_delay 1h", "transport http {", "dial_timeout 3s", "response_header_timeout 30s", "}"]
 front = ["lb_policy first", "lb_try_duration 5s", "fail_duration 10s", "max_fails 1",
          "health_uri /healthz", "health_interval 3s", "health_timeout 2s", "health_fails 2"]
 proxies = [(m.group(2).split(), [l.strip() for l in m.group(3).splitlines()])
            for m in re.finditer(r"^( *)reverse_proxy ([^\n]*) \{\n(.*?)^\1\}$", game, re.M | re.S)]
-ups = list(r.GAME_UPSTREAMS)
+ups = ["10.0.0.4:20001", "10.0.0.2:20002", "10.0.0.3:20003"]
 assert len(ups) == 3 and game.count("reverse_proxy") == len(proxies) == 4
 assert proxies == [([u], shared) for u in ups] + [(ups, front + shared)], proxies
 
@@ -945,7 +1259,7 @@ for n, body in routes:
     assert lines[:8] == [f"@room{n} {{", "method GET", 'header_regexp Connection "(?i)(^|[ ,])upgrade($|[ ,])"',
                          "header_regexp Upgrade (?i)^websocket$",
                          "path_regexp ^/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,64}$",
-                         "not path /healthz/* /peer/*", "}", f"handle @room{n} {{"], lines[:8]
+                         "not path /healthz/* /peer/* /metrics/*", "}", f"handle @room{n} {{"], lines[:8]
     assert lines[8] == f"reverse_proxy {ups[int(n) - 1]} {{"
     assert lines[-3:] == ["handle {", "respond 404", "}"]
 assert "  @nodes path /n /n/*\n  handle @nodes {\n    respond 404\n  }\n\n  handle {\n    reverse_proxy " in game
@@ -1004,90 +1318,220 @@ check "scrapjack with a command line override is rejected" game_rejects game_mul
 check "scrapjack with SJ_DEV is rejected" game_rejects game_lacks "$TMP/game-dev.hcl" SJ_DEV
 check "scrapjack with SJ_LIMITS is rejected" game_rejects game_lacks "$TMP/game-dev.hcl" SJ_LIMITS
 
-# The bridge gateway plus every client address that Prometheus scrapes.
-game_trusts_clients() {
-  local want got
-  want="$({
-    echo 172.26.64.1/32
-    sed -n 's/.*targets: \["\([0-9.]*\):9100"\].*/\1\/32/p' "$ROOT/nomad_jobs/observability/prometheus.nomad.hcl"
-  } | sort)"
-  got="$(game_env "$GAME" TRUSTED_PROXIES | tr ',' '\n' | sort)"
-  [[ "$(wc -l <<<"$want")" -gt 1 ]] && assert_eq "$got" "$want"
+# Neither job may name an address, in comments either.
+no_literal_ip() {
+  python3 - "$1" <<'PY'
+import ipaddress, re, sys
+text = open(sys.argv[1]).read()
+found = re.findall(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)", text)
+for m in re.findall(r"(?<![\w:])[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}(?![\w:])", text):
+    if re.search(r"[0-9]", m):
+        try:
+            found.append(str(ipaddress.IPv6Address(m)))
+        except ValueError:
+            pass
+if found:
+    sys.exit(f"{sys.argv[1]} holds literal addresses: {found}")
+PY
 }
-check "scrapjack trusts only the cluster's proxy addresses" game_trusts_clients
+check "scrapjack holds no literal IP address" no_literal_ip "$GAME"
+check "tailscale-proxy holds no literal IP address" no_literal_ip "$TS"
+check "the render script holds no literal IP address" no_literal_ip "$RENDER_DIR/render.py"
+ip_rejected() { ! no_literal_ip "$1" 2>/dev/null; }
+{ cat "$GAME"; echo '# was 192.168.68.51'; } >"$TMP/game-ip.hcl"
+sed 's|NOMAD_UNIX_ADDR", ""|NOMAD_API", "http://192.168.68.65:4646"|' "$RENDER_DIR/render.py" >"$TMP/ts-ip.hcl"
+{ cat "$GAME"; echo 'X = "[fd00::1]:8080"'; } >"$TMP/game-ip6.hcl"
+check "a literal IP in scrapjack is rejected" ip_rejected "$TMP/game-ip.hcl"
+check "a literal IP in tailscale-proxy is rejected" ip_rejected "$TMP/ts-ip.hcl"
+check "a literal IPv6 address is rejected" ip_rejected "$TMP/game-ip6.hcl"
 
-# One static port outside Nomad's dynamic range that no other job reserves.
-game_owns_port() {
-  local port
-  port="$(sed -n 's/^[[:space:]]*static[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' "$GAME")"
-  [[ "$port" =~ ^[0-9]+$ ]] && ((port > 1024 && port < 65536 && (port < 20000 || port > 32000))) || return 1
-  [[ "$(grep -rE --include='*.hcl' "^[[:space:]]*static[[:space:]]*=[[:space:]]*${port}([^0-9]|\$)" "$ROOT/nomad_jobs" "$ROOT/tests" | wc -l)" -eq 1 ]]
-}
-check "scrapjack has its own port outside the dynamic range" game_owns_port
+check "scrapjack does not set SJ_PEERS" game_lacks "$GAME" SJ_PEERS
+check "scrapjack does not set TRUSTED_PROXIES" game_lacks "$GAME" TRUSTED_PROXIES
 
 check "each scrapjack copy runs two group matches at a time" game_env_is "$GAME" MAX_RAIDS 2
 check "each scrapjack copy holds six rooms" game_env_is "$GAME" MAX_ROOMS 6
 
-# SJ_PEERS, the proxy's upstreams and the client addresses that Prometheus
-# scrapes must be the same list. The order is the server numbering.
-game_peers_agree() {
+# The game job and the proxy must agree on how servers are found and
+# numbered. $1 is the job file, $2 optionally another render script.
+game_discovery_agrees() {
   TS_TAILNET="$(sed -n 's/^[[:space:]]*TS_TAILNET[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' "$TS")" \
-    timeout 30 python3 - "$1" "$RENDER_DIR" "$ROOT/nomad_jobs/observability/prometheus.nomad.hcl" "$ROOT/bootstrap/inventory.yml" <<'PY'
-import importlib.util, re, sys
+    PYTHONPATH="$RENDER_DIR" timeout 30 python3 -B - "$1" "${2:-$RENDER_DIR/render.py}" <<'PY'
+import re, sys
+from fake import load, game
 
-job, render, prom, inventory = sys.argv[1:]
-spec = importlib.util.spec_from_file_location("render", render + "/render.py")
-r = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(r)
-body = "".join(l for l in open(job) if not l.lstrip().startswith(("#", "//")))
+job, render = sys.argv[1:]
+r = load(render)
+text = open(job).read()
+HEREDOC = re.compile(r"<<(\w+)\n(.*?)^\1$", re.M | re.S)
+# The HCL alone, with each heredoc emptied.
+body = "".join(l for l in HEREDOC.sub("HEREDOC", text).splitlines(True) if not l.lstrip().startswith(("#", "//")))
 
-def one(pattern):
-    hits = re.findall(pattern, body, re.M)
-    if len(hits) != 1:
-        sys.exit(f"want one match of {pattern}, found {len(hits)}")
+def need(ok, why):
+    if not ok:
+        sys.exit(why)
+
+def one(pattern, where=None):
+    hits = re.findall(pattern, body if where is None else where, re.M)
+    need(len(hits) == 1, f"want one match of {pattern}, found {len(hits)}")
     return hits[0]
 
 def env(key):
-    one(rf"\b{key}\b")
+    one(rf"\b{key}\b", body + "".join(d for _, d in HEREDOC.findall(text)))
     return one(rf'^\s*{key}\s*=\s*"([^"]*)"')
 
-clients = re.findall(r"^\s*(pinode\d+):", open(inventory).read().split("nomad_clients:")[1], re.M)
-address = {node: ip for ip, node in re.findall(r'targets: \["([0-9.]+):9100"\]\s*labels:\s*node: "([^"]+)"', open(prom).read())}
-port = one(r"^\s*static\s*=\s*(\d+)")
-want = [f"{address[c]}:{port}" for c in sorted(clients)]
-if len(want) < 2:
-    sys.exit("found fewer than two clients")
-for name, got in (("SJ_PEERS", env("SJ_PEERS").split(",")), ("proxy upstreams", list(r.GAME_UPSTREAMS))):
-    if got != want:
-        sys.exit(f"{name} {got} differ from the clients {want}")
-site = r.game_site()
-for n, u in enumerate(want, 1):
-    if not re.search(rf"handle_path /n/{n}/\* \{{\n(?:(?!handle_path).)*?reverse_proxy {re.escape(u)} \{{", site, re.S):
-        sys.exit(f"/n/{n}/ does not lead to {u}")
+def inner(name):
+    return one(rf'^( *){name} \{{\n((?:.*\n)*?)\1\}}$')[1]
 
-if one(r"^\s*count\s*=\s*(\d+)") != str(len(want)):
-    sys.exit("count differs from the number of servers")
+for key in ("SJ_PEERS", "TRUSTED_PROXIES", "NOMAD_TOKEN", "shutdown_delay", "static", "identity", "canary"):
+    need(not re.search(rf"\b{key}\b", body), f"{key} does not belong in this job")
+
+# A dynamic port, one copy per client, as many copies as slots.
+need(one(r'port "http" \{\n\s*to\s*=\s*(\d+)\s*\n\s*\}') == "8080", "the container listens on 8080")
 one(r'^\s*operator\s*=\s*"distinct_hosts"\s*\n\s*value\s*=\s*"true"')
-if env("SJ_SELF") != "${attr.unique.network.ip-address}":
-    sys.exit("SJ_SELF must be the client's address")
-if env("SJ_PUBLIC") != f"https://scrapjack.{r.TAILNET}/n/{{n}}":
-    sys.exit("SJ_PUBLIC must be the /n/{n} path of the game site")
+slots = env("SJ_SERVERS")
+need(re.fullmatch(r"[2-8]", slots), "SJ_SERVERS must be a literal from 2 to 8")
+need(one(r"^\s*count\s*=\s*(\d+)") == slots, "count differs from SJ_SERVERS")
+need(str(r.GAME_SERVERS) == slots, "GAME_SERVERS in the proxy differs from SJ_SERVERS")
+need(env("SJ_ADDRESS") == "${NOMAD_HOST_ADDR_http}", "SJ_ADDRESS must be the host address of the http port")
+need(env("SJ_PUBLIC") == f"https://scrapjack.{r.TAILNET}/n/{{n}}", "SJ_PUBLIC must be the /n/{n} path of the game site")
+
+# The service the others look up.
+name = one(r'^job "([^"]+)"')
+service = inner("service")
+need(one(r'^\s*name\s*=\s*"([^"]*)"', service) == "scrapjack", "the service must be named scrapjack")
+need(one(r'^\s*port\s*=\s*"([^"]*)"', service) == "http", "the service must use the http port")
+need(one(r'^\s*provider\s*=\s*"([^"]*)"', service) == "nomad", "the service must use Nomad's catalog")
+need(one(r'^\s*tags\s*=\s*(.*)$', service) == '["index=${NOMAD_ALLOC_INDEX}"]', "the service needs the index tag")
+need(not re.search(r"^\s*(address|address_mode)\s*=", service, re.M), "the service must list the host address")
+
+# The three templates, by destination.
+templates = {}
+for m in re.finditer(r"^( *)template \{\n(.*?)^\1\}$", text, re.M | re.S):
+    data = HEREDOC.search(m.group(2))
+    need(data, "a template without data")
+    rest = HEREDOC.sub("HEREDOC", m.group(2))
+    templates[one(r'^\s*destination\s*=\s*"([^"]*)"', rest)] = (data.group(2), rest)
+need(len(templates) == 3, "want one template each for SJ_SELF, PROXY_SECRET and discovery")
+need("${NOMAD_SECRETS_DIR}/proxy.env" in templates, "PROXY_SECRET belongs in the secrets directory")
+proof, proof_conf = templates.pop("${NOMAD_SECRETS_DIR}/proxy.env")
+need(proof.split() == '{{ with nomadVar "nomad/jobs/scrapjack/game/server" }} PROXY_SECRET={{ .PROXY_SECRET }} {{ end }}'.split(), "unexpected PROXY_SECRET template")
+one(r"^\s*env\s*=\s*true", proof_conf)
+one(r'^\s*change_mode\s*=\s*"restart"', proof_conf)
+one(r"^\s*error_on_missing_key\s*=\s*true", proof_conf)
+need(env("SJ_DISCOVERY") == "${NOMAD_TASK_DIR}/discovery", "SJ_DISCOVERY must name the rendered file")
+need("local/discovery" in templates, "no template writes local/discovery")
+found, conf = templates.pop("local/discovery")
+(me, me_conf), = templates.values()
+
+need(me.strip() == 'SJ_SELF={{ add 1 (parseInt (env "NOMAD_ALLOC_INDEX")) }}', "SJ_SELF must be the index plus one")
+need(len(re.findall(r"\bSJ_SELF\b", "".join(l for l in text.splitlines(True) if not l.lstrip().startswith("#")))) == 1, "SJ_SELF is set more than once")
+one(r"^\s*env\s*=\s*true", me_conf)
+
+one(r'^\s*change_mode\s*=\s*"noop"', conf)
+one(r'^\s*perms\s*=\s*"0644"', conf)
+need(not re.search(r"^\s*(env|once|error_on_missing_key)\s*=\s*true", conf, re.M), "the discovery template must keep following the catalog")
+need(not re.search(r"delimiter", conf), "the discovery template uses the default delimiters")
+def millis(key):
+    v, unit = one(rf'^\s*{key}\s*=\s*"(\d+)(ms|s)"', conf)
+    return int(v) * (1 if unit == "ms" else 1000)
+need(0 < millis("min") <= millis("max") <= 3000, "the discovery template must follow changes within seconds")
+
+# What the discovery template renders. Nomad is not at hand here, so this
+# reads its shape.
+lines = found.strip().splitlines()
+plain = [l for l in lines if not l.startswith("{{")]
+need(plain[0] == "discovery 1" and plain[-1] == "end" and len(plain) == 5, "the discovery file needs its header, three lines and end")
+need(plain[1] == "server {{ add 1 (parseInt (trimPrefix `index=` .)) }} {{ $s.Address }}:{{ $s.Port }}"
+     "{{ if regexMatch `^[A-Za-z0-9._-]{1,64}$` $s.AllocID }} {{ $s.AllocID }}{{ end }}", "unexpected server line")
+need(plain[2] == plain[3] == "proxy {{ .Address }}", "unexpected proxy line")
+need(re.findall(r'nomadService "([^"]*)"', found) == ["scrapjack", "tailscale-proxy", "scrapjack-tunnel"], "unexpected lookups")
+for guard in (f'(eq $s.JobID "{name}")', '(regexMatch $ip $s.Address)', '(ge $s.Port 1)', '(le $s.Port 65535)',
+              '{{- if regexMatch `^index=[0-7]$` . -}}',
+              '{{- if and (eq .JobID "tailscale-proxy") (regexMatch $ip .Address) -}}',
+              '{{- if and (eq .JobID "scrapjack-tunnel") (regexMatch $ip .Address) -}}'):
+    need(guard in found, f"the discovery template lacks {guard}")
+# Only functions that cannot fail on any catalog entry.
+calls = set(re.findall(r"(?:\{\{-?\s*|\(|:=\s*)([A-Za-z]\w*)", found))
+safe = {"if", "range", "end", "and", "eq", "ge", "le", "printf", "regexMatch", "nomadService", "add", "parseInt", "trimPrefix"}
+need(calls <= safe, f"unexpected template functions {sorted(calls - safe)}")
+need(found.count("parseInt") == 1 and "${" not in found and "%{" not in found, "unexpected template content")
+
+# Both sides accept the same addresses, tags and ids.
+octet = one(r"\$o := `([^`]*)`", found)
+one(re.escape(r"$ip := printf `^%s(\.%s){3}$` $o $o"), found)
+ip_re = re.compile(rf"^{octet}(\.{octet}){{3}}$")
+for ip in ("0.0.0.0", "10.0.0.2", "192.168.68.51", "255.255.255.255", "199.249.250.99", "256.0.0.1", "1.2.3", "01.2.3.4", "1.2.3.4.5", "host", "::1", ""):
+    need(bool(ip_re.fullmatch(ip)) == (r.game_upstream(ip, 80) is not None), f"template and proxy disagree on {ip!r}")
+need(r.GAME_TAG.pattern == "index=([0-7])" and r.GAME_ID.pattern == "[A-Za-z0-9._-]{1,64}", "template and proxy disagree on tags or ids")
+
+# Every slot has its route.
+ups = [f"10.0.0.{i + 2}:20000" for i in range(int(slots))]
+site = r.game_site(r.game_servers([game(i, f"10.0.0.{i + 2}") for i in reversed(range(8))]))
+for n, u in enumerate(ups, 1):
+    need(re.search(rf"handle_path /n/{n}/\* \{{\n(?:(?!handle_path).)*?reverse_proxy {re.escape(u)} \{{", site, re.S), f"/n/{n}/ does not lead to {u}")
+need(site.count("handle_path") == len(ups), "the proxy routes to slots that do not exist")
+need(f"reverse_proxy {' '.join(ups)} {{" in site, "the front does not list the servers in order")
 PY
 }
-check "scrapjack peers, proxy upstreams and client addresses agree" game_peers_agree "$GAME"
-game_peers_rejected() { ! cmp -s "$GAME" "$1" && ! game_peers_agree "$1" 2>/dev/null; }
-sed -E 's/(SJ_PEERS *= *")([^,]*),([^,]*),/\1\3,\2,/' "$GAME" >"$TMP/game-order.hcl"
-sed -E 's/(SJ_PEERS *= *"[^"]*):[0-9]+"/\1:18481"/' "$GAME" >"$TMP/game-port.hcl"
-sed 's/count *=.*/count = 2/' "$GAME" >"$TMP/game-count.hcl"
-sed 's/distinct_hosts/distinct_property/' "$GAME" >"$TMP/game-hosts.hcl"
-sed 's/SJ_SELF *=.*/SJ_SELF = "${NOMAD_IP_http}"/' "$GAME" >"$TMP/game-self.hcl"
-sed 's|/n/{n}|/s/{n}|' "$GAME" >"$TMP/game-public.hcl"
-check "scrapjack peers in another order are rejected" game_peers_rejected "$TMP/game-order.hcl"
-check "a scrapjack peer on another port is rejected" game_peers_rejected "$TMP/game-port.hcl"
-check "a scrapjack count unlike the peers is rejected" game_peers_rejected "$TMP/game-count.hcl"
-check "scrapjack copies sharing a client are rejected" game_peers_rejected "$TMP/game-hosts.hcl"
-check "another SJ_SELF is rejected" game_peers_rejected "$TMP/game-self.hcl"
-check "another SJ_PUBLIC path is rejected" game_peers_rejected "$TMP/game-public.hcl"
+check "scrapjack discovery settings and proxy routing agree" game_discovery_agrees "$GAME"
+
+game_discovery_rejected() { ! cmp -s "$GAME" "$TMP/game-bad.hcl" && ! game_discovery_agrees "$TMP/game-bad.hcl" 2>/dev/null; }
+# name, sed expression
+game_bad() {
+  sed -E "$2" "$GAME" >"$TMP/game-bad.hcl"
+  check "$1 is rejected" game_discovery_rejected
+}
+game_bad "a scrapjack count unlike SJ_SERVERS" 's/count *=.*/count = 2/'
+game_bad "an SJ_SERVERS unlike count" 's/SJ_SERVERS *=.*/SJ_SERVERS = "4"/'
+game_bad "a slot count the proxy does not share" 's/count *=.*/count = 4/; s/SJ_SERVERS *=.*/SJ_SERVERS = "4"/'
+game_bad "an SJ_SERVERS that is no number" 's/SJ_SERVERS *=.*/SJ_SERVERS = "three"/'
+game_bad "scrapjack copies sharing a client" 's/distinct_hosts/distinct_property/'
+game_bad "a static scrapjack port" 's/to *= *8080/static = 18480\n        to = 8080/'
+game_bad "another container port" 's/to *= *8080/to = 8081/'
+game_bad "the container's own address as SJ_ADDRESS" 's/NOMAD_HOST_ADDR_http/NOMAD_ADDR_http/'
+game_bad "another SJ_PUBLIC path" '/SJ_PUBLIC =/s|/n/\{n\}|/s/{n}|'
+game_bad "SJ_PEERS beside SJ_DISCOVERY" 's/MAX_ROOMS/SJ_PEERS = "a:1,b:2"\n        MAX_ROOMS/'
+game_bad "a fixed TRUSTED_PROXIES" 's/MAX_ROOMS/TRUSTED_PROXIES = "a"\n        MAX_ROOMS/'
+game_bad "a Nomad token in the game container" 's/^( *)kill_timeout/\1identity {\n\1  env = true\n\1}\n&/'
+game_bad "a shutdown_delay on scrapjack" 's/^( *)kill_timeout/\1shutdown_delay = "5s"\n&/'
+game_bad "a service without the index tag" '/tags *=/d'
+game_bad "another service name" 's/name *= *"scrapjack"/name = "game"/'
+game_bad "a service on another provider" '/port *= *"http"/,/provider/s/provider *= *"nomad"/provider = "consul"/'
+game_bad "SJ_SELF without the offset" 's/SJ_SELF=.*/SJ_SELF={{ env "NOMAD_ALLOC_INDEX" }}/'
+game_bad "SJ_SELF in the env block" 's/MAX_ROOMS/SJ_SELF = "1"\n        MAX_ROOMS/'
+game_bad "a discovery file elsewhere" 's|local/discovery|local/peers|'
+game_bad "a discovery template that restarts the server" 's/change_mode *= *"noop"/change_mode = "restart"/'
+game_bad "a discovery file the server cannot read" 's/perms *= *"0644"/perms = "0600"/'
+game_bad "a slow discovery template" 's/max *= *"2s"/max = "60s"/'
+game_bad "a discovery template with the default wait" '/^ +wait \{/,/^ +\}/d'
+game_bad "a discovery file without its end line" '/^end$/d'
+game_bad "discovery that trusts other jobs" 's/\(eq .s\.JobID "scrapjack"\) //'
+game_bad "discovery that trusts any tunnel" 's/\(eq \.JobID "scrapjack-tunnel"\) //'
+game_bad "discovery without the tunnel" 's/nomadService "scrapjack-tunnel"/nomadService "tunnel"/'
+game_bad "a proxy secret outside the secrets directory" 's|\$\{NOMAD_SECRETS_DIR\}/proxy.env|local/proxy.env|'
+game_bad "a proxy secret that may be missing" '/error_on_missing_key/d'
+game_bad "discovery that trusts any proxy" 's/\(eq \.JobID "tailscale-proxy"\) //'
+game_bad "discovery that accepts any tag" 's/\^index=\[0-7\]\$/index=/'
+game_bad "discovery that accepts any address" 's/\(regexMatch .ip .s\.Address\) //'
+game_bad "discovery that accepts port 0" 's/\(ge .s\.Port 1\) //'
+game_bad "discovery that numbers from zero" 's/server \{\{ add 1/server {{ add 0/'
+game_bad "a template function that can fail" 's/\(le .s\.Port 65535\)/& (mustEnv "X")/'
+game_bad "an address check unlike that of the proxy" 's/25\[0-5\]/2[0-9][0-9]/'
+
+render_discovery_rejected() { ! cmp -s "$RENDER_DIR/render.py" "$TMP/render-bad.py" && ! game_discovery_agrees "$GAME" "$TMP/render-bad.py" 2>/dev/null; }
+render_bad() {
+  sed -E "$2" "$RENDER_DIR/render.py" >"$TMP/render-bad.py"
+  check "$1 is rejected" render_discovery_rejected
+}
+render_bad "a proxy with another slot count" 's/^GAME_SERVERS = .*/GAME_SERVERS = 4/'
+render_bad "a proxy that numbers from zero" 's/int\(m\.group\(1\)\) \+ 1/int(m.group(1))/'
+render_bad "a proxy that ignores the slot count" 's/n <= GAME_SERVERS and //'
+render_bad "a proxy that looks for another job" 's/"JobID"\) != "scrapjack"/"JobID") != "game"/'
+render_bad "a proxy with the front in reverse" 's/for _, u in servers\]/for _, u in reversed(servers)]/'
+
+# Reconcile lowers count and must leave the slots alone.
+sed -E "s/^([[:space:]]*count[[:space:]]*=[[:space:]]*)[0-9]+/\\12/" "$GAME" >"$TMP/game-fit.hcl"
+check "a lowered count keeps every scrapjack slot" assert_eq "$(fit_count_of "$TMP/game-fit.hcl") $(game_env "$TMP/game-fit.hcl" SJ_SERVERS)" "2 3"
 
 # The release script raises one image line in this job, group and task.
 check "scrapjack keeps its names and one image line" assert_eq \

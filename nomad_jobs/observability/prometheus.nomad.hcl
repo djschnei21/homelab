@@ -3,7 +3,7 @@ job "prometheus" {
   namespace   = "default"
 
   meta {
-    version = "2026-10-02-v2"
+    version = "2027-01-01-v1"
   }
 
   group "prometheus" {
@@ -32,7 +32,9 @@ job "prometheus" {
         image = "prom/prometheus:v3.14.0"
 
         args = [
-          "--config.file=/etc/prometheus/prometheus.yml",
+          # Read in place. A bind mount of the single file would keep showing
+          # the old content after Nomad replaces it.
+          "--config.file=/local/prometheus.yml",
           # data/ keeps ext4 lost+found off the TSDB root; the mount stays /prometheus.
           "--storage.tsdb.path=/prometheus/data",
           "--storage.tsdb.retention.time=15d",
@@ -40,10 +42,6 @@ job "prometheus" {
         ]
 
         ports = ["http"]
-
-        volumes = [
-          "local/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
-        ]
       }
 
       volume_mount {
@@ -94,8 +92,40 @@ scrape_configs:
       - targets: ["192.168.68.52:9100"]
         labels:
           node: "pinode4"
+
+  # Game servers answer /metrics only to direct requests. Entries that do
+  # not fit are skipped, because a template error would stop this task.
+{{- $o := `(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])` }}
+{{- $ip := printf `^%s(\.%s){3}$` $o $o }}
+
+  - job_name: "scrapjack"
+    metrics_path: "/metrics"
+    static_configs:
+{{- range $s := nomadService "scrapjack" }}
+{{- if and (eq $s.JobID "scrapjack") (regexMatch $ip $s.Address) (ge $s.Port 1) (le $s.Port 65535) }}
+{{- range $s.Tags }}
+{{- if regexMatch `^index=[0-7]$` . }}
+      - targets: ["{{ $s.Address }}:{{ $s.Port }}"]
+        labels:
+          server: "{{ add 1 (parseInt (trimPrefix `index=` .)) }}"
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+  - job_name: "scrapjack-tunnel"
+    metrics_path: "/metrics"
+    static_configs:
+{{- range nomadService "scrapjack-tunnel" }}
+{{- if and (eq .JobID "scrapjack-tunnel") (regexMatch $ip .Address) (ge .Port 1) (le .Port 65535) }}
+      - targets: ["{{ .Address }}:{{ .Port }}"]
+{{- end }}
+{{- end }}
 EOF
-        destination = "local/prometheus.yml"
+        destination   = "local/prometheus.yml"
+        perms         = "0644"
+        change_mode   = "signal"
+        change_signal = "SIGHUP"
       }
 
       resources {
