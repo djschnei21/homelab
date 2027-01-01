@@ -12,8 +12,9 @@ This homelab uses HashiCorp Nomad to run the Scrapjack game server and its suppo
 - 3 Nomad clients (pinode2, pinode3, pinode4) running Docker
 
 **Services:**
-- Scrapjack - three copies of the game server, one per client, on static port 18480 (default namespace)
+- Scrapjack - three copies of the game server, one per client, on dynamic ports (default namespace)
 - tailscale-proxy - Caddy sites for Grafana, Prometheus, and Scrapjack on the tailnet
+- scrapjack-tunnel - two copies of cloudflared and Caddy that open Scrapjack to the internet
 - Prometheus + Grafana - Metrics collection and visualization (default namespace)
 - Node Exporter - OS-level metrics from each client node (system job)
 - democratic-csi - iSCSI controller and node plugins
@@ -32,7 +33,9 @@ This homelab uses HashiCorp Nomad to run the Scrapjack game server and its suppo
   - `observability/` - Prometheus, Grafana, and node-exporter jobs
   - `plugins/` - democratic-csi iSCSI controller and node plugin jobs
   - `scrapjack/` - Game server job
+  - `shared/` - Game routes both proxies load
   - `tailscale/` - tailscale-proxy job
+  - `tunnel/` - scrapjack-tunnel job and the public hostname
 - `nomad_acl/policies/` - Least-privilege ACL policies for CI tokens
 - `nomad_namespaces/` - Namespace definitions (bitcoin-ns, kept for the retired volumes)
 - `nomad_volumes/` - iSCSI volume specs in `iscsi/`
@@ -81,7 +84,7 @@ Each Scrapjack copy reserves 2400 MHz and 512 MB with a 1024 MB ceiling. Prometh
 Keep enough unreserved memory on the other clients that a drain can move the
 largest group.
 
-**Deploy a Nomad job:**
+**Deploy a Nomad job** from the repo root, where `file()` looks for its files:
 ```bash
 nomad job run -namespace=default nomad_jobs/scrapjack/scrapjack.nomad.hcl
 ```
@@ -146,15 +149,36 @@ exists, so Monday's run applies the curve. The role runs only where
 The `scrapjack` job runs three identical copies, one per client. Each copy holds up to
 6 rooms and runs up to 2 group matches. A match lives in the memory of one copy.
 
-`SJ_PEERS` in the job and `GAME_UPSTREAMS` in `tailscale-proxy` list pinode2, pinode3
-and pinode4 in that order. The position is the server number. Each copy finds itself
-through `SJ_SELF`, the address Nomad detected on its client. When a client's address
-changes, update both lists, `TRUSTED_PROXIES` and the Prometheus targets together.
-`scripts/reconcile-nomad_test.sh` checks that they agree.
+The copies, `tailscale-proxy` and `scrapjack-tunnel` find each other through Nomad's
+service catalog. None of these jobs holds an IP address, so a client whose address
+changes needs no edit here.
 
-The proxy sends match connections under `/n/<number>/` to that server and everything
-else to the first healthy server. It hides `/healthz` and `/peer`. The addresses are
-fixed, so restarting a game server does not reload Caddy.
+Each copy's server number is its allocation index plus one. Nomad keeps the index when
+it replaces a copy, also on another client. The service tag `index=<n>` carries it.
+`SJ_SERVERS` fixes the number of slots at 3, however many copies run, so room codes
+keep their owner. To change it, edit `count`, `SJ_SERVERS` and `GAME_SERVERS` in
+`nomad_jobs/shared/game_routes.py` together. `scripts/reconcile-nomad_test.sh` checks that they agree.
+
+A template in the job writes the running copies and the proxies' addresses to
+`/local/discovery`. The server rereads that file, and a change does not restart it. The
+server believes forwarding headers only from a proxy's address and only with the shared
+`PROXY_SECRET`, which calls between copies carry too. The container holds
+no Nomad token. The job has no `shutdown_delay`, because a copy still running after it
+left the catalog could act as a second front.
+```bash
+nomad service info scrapjack
+nomad alloc fs <alloc-id> server/local/discovery
+```
+
+Both proxies send match connections under `/n/<number>/` to that server and everything
+else to the first healthy server. They hide `/healthz`, `/peer` and `/metrics`. These
+routes live in `nomad_jobs/shared/game_routes.py`. Each proxy's job joins that file with
+the `render.py` beside it into one script, so both share one namespace. The `render` task
+reads the catalog every 2 seconds through Nomad's task API socket. A copy that starts
+or stops reloads Caddy, and open match connections survive the reload. With no copy
+running the site answers 503. While lookups fail, the proxy keeps the last servers it
+saw. A missing Grafana or Prometheus keeps its last address and does not hold back the
+game routes. Only IPv4 addresses are used.
 
 **Deploys with a client missing.** Nomad updates one copy at a time. If a copy has no
 client to run on, that update stalls. The job sets `fit_count_to_nodes = "true"` in
@@ -170,14 +194,62 @@ gh workflow run reconcile.yml --ref main
 A manual `nomad job run` of this file skips that handling. Use the workflow while a
 client is unavailable.
 
+## Public access to Scrapjack
+
+`scrapjack-tunnel` runs two copies on different clients in the `cni/sj-tunnel` network.
+The game servers run in `cni/sj-game`. Each tunnel copy holds `render`, `caddy` and
+`cloudflared`, all unprivileged with read-only filesystems. `cloudflared` dials out to
+Cloudflare and passes requests to Caddy on `localhost:8080` inside the group. The route
+is set in the Cloudflare dashboard. Only `cloudflared`'s metrics port is mapped.
+
+The public Caddy answers only for the game's hostname and only with a valid
+`CF-Connecting-IP`, which it passes on as the player's address. It accepts `GET`, `HEAD`
+and `POST` under `/matchmake/`, and WebSockets only under `/n/`. It drops cookies and
+Cloudflare's headers, marks pages `no-transform` and every answer `noindex`, and keeps no
+access log. The game job sets `SJ_OPEN = "1"` for the limits an open server needs.
+
+**Hostname.** `nomad_jobs/tunnel/hostname` is the only place that names it. Both jobs
+read that file. Reconcile refuses a malformed name.
+
+**Switch off.** Merge `count = 0` in `nomad_jobs/tunnel/scrapjack-tunnel.nomad.hcl`.
+Deleting the file leaves the job running. The tailnet address keeps working.
+
+**Secrets.** `scripts/scrapjack-secrets.sh` stores them. Run it as `agent` on
+`homelab-agent`, where it reads the management token file. It asks for the tunnel token
+without echo and accepts the whole install command. Other items in the variables stay.
+
+| Variable | Item |
+| --- | --- |
+| `nomad/jobs/scrapjack-tunnel/edge/cloudflared` | `TUNNEL_TOKEN` |
+| `nomad/jobs/scrapjack-tunnel/edge/caddy` | `PROXY_SECRET` |
+| `nomad/jobs/scrapjack/game/server` | `PROXY_SECRET` |
+| `nomad/jobs/tailscale-proxy/proxy/caddy` | `PROXY_SECRET` |
+
+```bash
+bash scripts/scrapjack-secrets.sh                   # store what is missing
+bash scripts/scrapjack-secrets.sh --rotate tunnel   # after refreshing the token at Cloudflare
+bash scripts/scrapjack-secrets.sh --rotate proxy    # restarts game servers and both proxies
+```
+
+**Upkeep.** Raise the `cloudflare/cloudflared` tag a few times a year. The `/ready`
+check fails while Cloudflare is unreachable and has no `check_restart`. Such a copy
+stays in the catalog, so Prometheus keeps scraping it.
+
+**Metrics.** Prometheus finds the game servers and tunnel copies through the catalog
+and reloads its configuration when they change. `grafana/dashboards/infrastructure.json`
+has panels for both. Every game server reports the same `scrapjack_cooldowns_active`, so
+take its maximum.
+
+`scripts/scrapjack-tunnel_test.sh` checks all of this, and serves both sites when
+`caddy` is on `PATH`.
+
 ## Key Patterns
 
 - Services discover each other via Nomad service templates using `nomadService` lookups.
-  Scrapjack copies and their proxy site use fixed addresses.
 - Secrets stored in Nomad variables and accessed via `nomadVar` at the consuming task's path,
   `nomad/jobs/<job>/<group>/<task>`. A workload identity reads only its job, group, and task
   paths without a policy, and a job or group path is readable by every task under it.
-- All services use bridge networking with explicit port mappings
+- Services use bridge networking, or a `cni/` network of their own, with explicit port mappings
 - Volumes are single-node-writer ext4 filesystems on iSCSI
 - Jobs define resource constraints (memory/CPU) and health checks
 - Use pinned image versions (e.g., `prom/prometheus:v3.14.0`), not `latest`
@@ -210,7 +282,8 @@ The playbook handles rolling updates safely:
 Nodes only reboot when `/var/run/reboot-required` exists or packages changed.
 
 Draining a client stops its Scrapjack copy and ends the matches on it. The copy has
-nowhere else to run and starts again when the client is back.
+nowhere else to run and starts again, under the same server number, when the client
+is back.
 
 ## Rebalancing Jobs
 

@@ -28,6 +28,10 @@
 #
 # A job that sets fit_count_to_nodes = "true" in its meta is submitted with
 # no more copies than there are available clients, and its wait is bounded.
+# count = 0 stays 0.
+#
+# Jobs that read nomad_jobs/tunnel/hostname are planned only when that file
+# holds a hostname.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -81,7 +85,7 @@ redact() {
 namespace_for() {
   local file="$1" dir_ns="" file_ns=""
   case "$file" in
-    nomad_jobs/observability/* | nomad_jobs/plugins/* | nomad_jobs/scrapjack/* | nomad_jobs/tailscale/*) dir_ns="default" ;;
+    nomad_jobs/observability/* | nomad_jobs/plugins/* | nomad_jobs/scrapjack/* | nomad_jobs/tailscale/* | nomad_jobs/tunnel/*) dir_ns="default" ;;
     *)
       echo "no namespace mapping for ${file}" >&2
       return 1
@@ -566,9 +570,39 @@ run_watched() {
   return "$rc"
 }
 
+# The public hostname of the game. It goes into a Caddyfile and into the
+# game servers' settings, where a malformed one would stop every server.
+HOSTNAME_FILE="nomad_jobs/tunnel/hostname"
+
+reads_hostname() {
+  local body
+  body="$(grep -Ev '^[[:space:]]*(#|//)' "$1" || true)"
+  [[ "$body" == *"file(\"${HOSTNAME_FILE}\")"* ]]
+}
+
+# Prints the hostname, or fails when the file holds anything else.
+public_hostname() {
+  local host label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ -f "$HOSTNAME_FILE" ]] || return 1
+  host="$(cat "$HOSTNAME_FILE")"
+  host="${host#"${host%%[![:space:]]*}"}"
+  host="${host%"${host##*[![:space:]]}"}"
+  ((${#host} <= 200)) || return 1
+  [[ "$host" =~ ^(${label}\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || return 1
+  # Tailnet names belong to tailscale-proxy. The game servers refuse to
+  # start with the same host for both addresses.
+  [[ "$host" != *.ts.net ]] || return 1
+  printf '%s\n' "$host"
+}
+
 # Returns what reconcile_spec returns.
 reconcile_one() {
   local file="$1" rc=0 tries=0 dir want dcs avail count spec
+  if reads_hostname "$file" && ! public_hostname >/dev/null; then
+    echo "==> ${file}"
+    ci_error "${HOSTNAME_FILE} must hold one lowercase hostname such as play.example.org: ${file}"
+    return 1
+  fi
   if ! fits_count "$file"; then
     reconcile_spec "$file" "$file" || rc=$?
     return "$rc"
