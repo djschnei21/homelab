@@ -1,0 +1,1270 @@
+{
+  "annotations": {"list": []},
+  "description": "Players, capacity, health and abuse on the Scrapjack servers.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [{"icon": "dashboard", "includeVars": false, "keepTime": true, "targetBlank": false, "title": "Homelab", "type": "link", "url": "/d/infrastructure"}],
+  "panels": [
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0}, "id": 101, "title": "Overview", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players connected to all game servers, in lobbies and in matches.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 1},
+      "id": 1,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(scrapjack_players{job=\"scrapjack\"})", "instant": true, "range": false, "refId": "A"}],
+      "title": "Players Online",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Most players connected at once in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 1},
+      "id": 2,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "max_over_time(sum(scrapjack_players{job=\"scrapjack\"})[$__range:1m])", "instant": true, "range": false, "refId": "A"}],
+      "title": "Peak Players",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Rooms open on all game servers. Includes lobbies and running matches of every mode.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 1},
+      "id": 3,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(scrapjack_rooms{job=\"scrapjack\"})", "instant": true, "range": false, "refId": "A"}],
+      "title": "Open Rooms",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Open rooms as a share of what the running servers hold, 6 rooms each.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 75}, {"color": "red", "value": 95}]},
+          "unit": "percent"
+        }
+      },
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 1},
+      "id": 4,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "100 * sum(scrapjack_rooms{job=\"scrapjack\"}) / (6 * count(scrapjack_rooms{job=\"scrapjack\"}))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Capacity Used",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Game servers answering, out of 3.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 2}, {"color": "green", "value": 3}]},
+          "unit": "suffix: / 3"
+        }
+      },
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 1},
+      "id": 5,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "count(up{job=\"scrapjack\"} == 1) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Servers Up",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Copies of the public tunnel answering, out of 2.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 1}, {"color": "green", "value": 2}]},
+          "unit": "suffix: / 2"
+        }
+      },
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 1},
+      "id": 6,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "count(up{job=\"scrapjack-tunnel\"} == 1) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Tunnels Up",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Failed public requests in the selected time range: HTTP 5xx answers and requests the tunnel could not deliver. A full or overloaded server also answers 503.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 4},
+      "id": 7,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [
+        {"expr": "round(((sum(((increase(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__range]) and present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__range)) or (last_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__range]) unless present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__range)))) or vector(0)) + (sum(increase(cloudflared_tunnel_request_errors{job=\"scrapjack-tunnel\"}[$__range])) or vector(0))))", "instant": true, "range": false, "refId": "A"}
+      ],
+      "title": "Errors",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Joins refused in the selected time range because there was no room or the servers were overloaded.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 4},
+      "id": 8,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=~\"full|overload\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Turned Away",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "All refusals in the selected time range, filtered nicknames included.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "blue", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 4},
+      "id": 9,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Refusals",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players disconnected by the servers or by a room's host in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 4},
+      "id": 10,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_kicked_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Kicks",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players removed in the selected time range for being caught by the anti-cheat far more often than honest play explains.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 4},
+      "id": 11,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_kicked_total{job=\"scrapjack\",reason=\"unfair\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Unfair Play",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Networks barred right now after repeated kicks. Every server reports the same number, so the highest value is shown.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 4},
+      "id": 12,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "max(scrapjack_cooldowns_active{job=\"scrapjack\"})", "instant": true, "range": false, "refId": "A"}],
+      "title": "Active Cooldowns",
+      "type": "stat"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 7}, "id": 102, "title": "Players and Rooms", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players connected to each game server, stacked. Covers every mode.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "drawStyle": "line", "fillOpacity": 25, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        }
+      },
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 8},
+      "id": 13,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum by(server) (scrapjack_players{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Players by Server",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Rooms open on each game server, stacked. Covers every mode, lobbies included.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "drawStyle": "line", "fillOpacity": 25, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        }
+      },
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 8},
+      "id": 14,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum by(server) (scrapjack_rooms{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Rooms by Server",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Average players in an open room. A duel holds two and a group room up to eight, so higher values mean more group play.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 4, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No open rooms",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 17},
+      "id": 15,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum(scrapjack_players{job=\"scrapjack\"}) / (sum(scrapjack_rooms{job=\"scrapjack\"}) > 0)", "legendFormat": "Average", "refId": "A"}],
+      "title": "Players per Room",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Requests in flight through the public tunnel. A player who came in through it holds one open while in a room.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "drawStyle": "line", "fillOpacity": 10, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 17},
+      "id": 16,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum(cloudflared_tunnel_concurrent_requests_per_tunnel{job=\"scrapjack-tunnel\"})", "legendFormat": "Open connections", "refId": "A"}],
+      "title": "Open Public Connections",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Hours players spent connected in the selected time range, added up. Based on one sample every 30 seconds.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 1, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "suffix: h"}},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 17},
+      "id": 17,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [
+        {"expr": "sum(sum_over_time(scrapjack_players{job=\"scrapjack\",server=\"1\"}[$__range])) * 30 / 3600 or vector(0)", "instant": true, "legendFormat": "Server 1", "range": false, "refId": "A"},
+        {"expr": "sum(sum_over_time(scrapjack_players{job=\"scrapjack\",server=\"2\"}[$__range])) * 30 / 3600 or vector(0)", "instant": true, "legendFormat": "Server 2", "range": false, "refId": "B"},
+        {"expr": "sum(sum_over_time(scrapjack_players{job=\"scrapjack\",server=\"3\"}[$__range])) * 30 / 3600 or vector(0)", "instant": true, "legendFormat": "Server 3", "range": false, "refId": "C"}
+      ],
+      "title": "Player-Hours by Server",
+      "type": "bargauge"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 25}, "id": 103, "title": "Capacity", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Open rooms on each server out of the 6 it holds.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "max": 6,
+          "min": 0,
+          "noValue": "0",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 5}, {"color": "red", "value": 6}]},
+          "unit": "suffix: / 6"
+        }
+      },
+      "gridPos": {"h": 8, "w": 6, "x": 0, "y": 26},
+      "id": 18,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [
+        {"expr": "sum(scrapjack_rooms{job=\"scrapjack\",server=\"1\"}) or vector(0)", "instant": true, "legendFormat": "Server 1", "range": false, "refId": "A"},
+        {"expr": "sum(scrapjack_rooms{job=\"scrapjack\",server=\"2\"}) or vector(0)", "instant": true, "legendFormat": "Server 2", "range": false, "refId": "B"},
+        {"expr": "sum(scrapjack_rooms{job=\"scrapjack\",server=\"3\"}) or vector(0)", "instant": true, "legendFormat": "Server 3", "range": false, "refId": "C"}
+      ],
+      "title": "Room Use by Server",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Capacity is 6 rooms for each running server, so it drops while a server is down.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 10, "x": 6, "y": 26},
+      "id": 19,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum(scrapjack_rooms{job=\"scrapjack\"})", "legendFormat": "Open rooms", "refId": "A"}, {"expr": "6 * count(scrapjack_rooms{job=\"scrapjack\"})", "legendFormat": "Capacity", "refId": "B"}],
+      "title": "Rooms Open and Capacity",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Joins refused because the servers, the group match slots or the chosen room were full, or because the servers were overloaded. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "full"}, "properties": [{"id": "displayName", "value": "Server or room full"}, {"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "overload"}, "properties": [{"id": "displayName", "value": "Server overloaded"}, {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 26},
+      "id": 20,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(reason) (increase(scrapjack_refused_total{job=\"scrapjack\",reason=~\"full|overload\"}[$__interval])))", "legendFormat": "{{reason}}", "refId": "A"}],
+      "title": "Players Turned Away",
+      "type": "timeseries"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 34}, "id": 104, "title": "Server Health", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "CPU is the share of the one core each server reserves, and memory the share of its hard limit. Kicks and availability cover the selected time range. Missing means Nomad lists no such server.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Server"}, "properties": [{"id": "custom.width", "value": 90}]},
+          {"matcher": {"id": "byName", "options": "Node"}, "properties": [{"id": "custom.width", "value": 110}]},
+          {"matcher": {"id": "byName", "options": "Status"}, "properties": [{"id": "mappings", "value": [{"options": {"-1": {"color": "red", "index": 0, "text": "Missing"}, "0": {"color": "red", "index": 1, "text": "Down"}, "1": {"color": "green", "index": 2, "text": "Up"}}, "type": "value"}]}, {"id": "custom.cellOptions", "value": {"mode": "basic", "type": "color-background"}}, {"id": "custom.width", "value": 100}, {"id": "custom.align", "value": "center"}]},
+          {"matcher": {"id": "byName", "options": "Rooms"}, "properties": [{"id": "custom.cellOptions", "value": {"mode": "basic", "type": "gauge", "valueDisplayMode": "text"}}, {"id": "min", "value": 0}, {"id": "max", "value": 6}, {"id": "unit", "value": "none"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 5}, {"color": "red", "value": 6}]}}]},
+          {"matcher": {"id": "byName", "options": "CPU"}, "properties": [{"id": "custom.cellOptions", "value": {"mode": "basic", "type": "gauge", "valueDisplayMode": "text"}}, {"id": "min", "value": 0}, {"id": "max", "value": 100}, {"id": "unit", "value": "percent"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 75}, {"color": "red", "value": 95}]}}]},
+          {"matcher": {"id": "byName", "options": "Memory"}, "properties": [{"id": "custom.cellOptions", "value": {"mode": "basic", "type": "gauge", "valueDisplayMode": "text"}}, {"id": "min", "value": 0}, {"id": "max", "value": 100}, {"id": "unit", "value": "percent"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 75}, {"color": "red", "value": 95}]}}]},
+          {"matcher": {"id": "byName", "options": "Response Time"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 0.25}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Kicks"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Availability"}, "properties": [{"id": "unit", "value": "percentunit"}, {"id": "decimals", "value": 2}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 0.95}, {"color": "text", "value": 0.999}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 35},
+      "id": 21,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Server"}]},
+      "targets": [
+        {"expr": "max by(server, node) (label_replace(up{job=\"scrapjack\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))) or on(server) max by(server) (up{job=\"scrapjack\"}) or on(server) (label_replace(vector(-1), \"server\", \"1\", \"\", \"\") or label_replace(vector(-1), \"server\", \"2\", \"\", \"\") or label_replace(vector(-1), \"server\", \"3\", \"\", \"\"))", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "max by(server, node) (label_replace(scrapjack_players{job=\"scrapjack\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\")))", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "max by(server, node) (label_replace(scrapjack_rooms{job=\"scrapjack\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\")))", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "max by(server, node) (max by(node) (100 * nomad_client_allocs_cpu_total_ticks{exported_job=\"scrapjack\"} / nomad_client_allocs_cpu_allocated{exported_job=\"scrapjack\"}) * on(node) group_left(server) max by(server, node) (label_replace((up{job=\"scrapjack\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "max by(server, node) (max by(node) (100 * nomad_client_allocs_memory_usage{exported_job=\"scrapjack\"} / nomad_client_allocs_memory_max_allocated{exported_job=\"scrapjack\"}) * on(node) group_left(server) max by(server, node) (label_replace((up{job=\"scrapjack\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "E"},
+        {"expr": "max by(server, node) (label_replace(scrape_duration_seconds{job=\"scrapjack\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\")))", "format": "table", "instant": true, "range": false, "refId": "F"},
+        {"expr": "max by(server, node) (label_replace((up{job=\"scrapjack\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))) * on(server) group_left() round(sum by(server) (increase(scrapjack_kicked_total{job=\"scrapjack\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "G"},
+        {"expr": "max by(server, node) (label_replace((up{job=\"scrapjack\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))) * on(server) group_left() avg by(server) (avg_over_time(up{job=\"scrapjack\"}[$__range]))", "format": "table", "instant": true, "range": false, "refId": "H"}
+      ],
+      "title": "Game Servers",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 2, "Value #B": 3, "Value #C": 4, "Value #D": 5, "Value #E": 6, "Value #F": 7, "Value #G": 8, "Value #H": 9, "node": 1, "server": 0},
+            "renameByName": {
+              "Value #A": "Status",
+              "Value #B": "Players",
+              "Value #C": "Rooms",
+              "Value #D": "CPU",
+              "Value #E": "Memory",
+              "Value #F": "Response Time",
+              "Value #G": "Kicks",
+              "Value #H": "Availability",
+              "node": "Node",
+              "server": "Server"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Whether each game server and tunnel copy answered. A gap means it was not registered.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "custom": {"fillOpacity": 80, "lineWidth": 0, "spanNulls": false},
+          "mappings": [{"options": {"0": {"color": "red", "index": 0, "text": "Down"}, "1": {"color": "green", "index": 1, "text": "Up"}}, "type": "value"}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        }
+      },
+      "gridPos": {"h": 7, "w": 13, "x": 0, "y": 41},
+      "id": 22,
+      "options": {"legend": {"showLegend": false}, "mergeValues": true, "rowHeight": 0.8, "showValue": "never"},
+      "targets": [
+        {"expr": "max by(server) (up{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"},
+        {"expr": "max by(node) (label_replace(up{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\")))", "legendFormat": "Tunnel on {{node}}", "refId": "B"}
+      ],
+      "title": "Availability",
+      "type": "state-timeline"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Copies Nomad runs for each job. Queued copies wait for a free client. Failed and lost copies stay listed until Nomad clears them.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Job"}, "properties": [{"id": "custom.width", "value": 150}]},
+          {"matcher": {"id": "byName", "options": "Starting"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Queued"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Failed"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Lost"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 7, "w": 11, "x": 13, "y": 41},
+      "id": 23,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Job"}]},
+      "targets": [
+        {"expr": "sum by(exported_job) (nomad_nomad_job_summary_running{exported_job=~\"scrapjack|scrapjack-tunnel\"})", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "sum by(exported_job) (nomad_nomad_job_summary_starting{exported_job=~\"scrapjack|scrapjack-tunnel\"})", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "sum by(exported_job) (nomad_nomad_job_summary_queued{exported_job=~\"scrapjack|scrapjack-tunnel\"})", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "sum by(exported_job) (nomad_nomad_job_summary_failed{exported_job=~\"scrapjack|scrapjack-tunnel\"})", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "sum by(exported_job) (nomad_nomad_job_summary_lost{exported_job=~\"scrapjack|scrapjack-tunnel\"})", "format": "table", "instant": true, "range": false, "refId": "E"}
+      ],
+      "title": "Nomad Allocations",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4, "Value #E": 5, "exported_job": 0},
+            "renameByName": {"Value #A": "Running", "Value #B": "Starting", "Value #C": "Queued", "Value #D": "Failed", "Value #E": "Lost", "exported_job": "Job"}
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 48}, "id": 105, "title": "Performance and Latency", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "CPU used as a share of the one core each server reserves. The game simulates on one thread, so long stretches near 100% delay matches.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 100, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never", "thresholdsStyle": {"mode": "dashed"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "orange", "value": 80}, {"color": "red", "value": 100}]},
+          "unit": "percent"
+        }
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 49},
+      "id": 24,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "max by(server, node) (max by(node) (100 * avg_over_time(nomad_client_allocs_cpu_total_ticks{exported_job=\"scrapjack\"}[2m]) / nomad_client_allocs_cpu_allocated{exported_job=\"scrapjack\"}) * on(node) group_left(server) max by(server, node) (label_replace((up{job=\"scrapjack\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "legendFormat": "Server {{server}}", "refId": "A"}
+      ],
+      "title": "CPU by Server",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Memory each server uses. A server that passes the limit is stopped.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bytes"
+        },
+        "overrides": [
+          {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]},
+          {"matcher": {"id": "byFrameRefID", "options": "C"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]}
+        ]
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 49},
+      "id": 25,
+      "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "max by(server, node) (max by(node) (nomad_client_allocs_memory_usage{exported_job=\"scrapjack\"}) * on(node) group_left(server) max by(server, node) (label_replace((up{job=\"scrapjack\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "legendFormat": "Server {{server}}", "refId": "A"},
+        {"expr": "max(nomad_client_allocs_memory_allocated{exported_job=\"scrapjack\"})", "legendFormat": "Reserved", "refId": "B"},
+        {"expr": "max(nomad_client_allocs_memory_max_allocated{exported_job=\"scrapjack\"})", "legendFormat": "Limit", "refId": "C"}
+      ],
+      "title": "Memory by Server",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "How long each server takes to answer Prometheus. It rises when the server's event loop is busy or stalled.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 0.05, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 49},
+      "id": 26,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "max by(server) (scrape_duration_seconds{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Server Response Time",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Round-trip time between the tunnel and Cloudflare. Public players feel this on top of their own connection to Cloudflare.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 20, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "ms"
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 58},
+      "id": 27,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "avg(quic_client_smoothed_rtt{job=\"scrapjack-tunnel\"})", "legendFormat": "Average", "refId": "A"},
+        {"expr": "max(quic_client_smoothed_rtt{job=\"scrapjack-tunnel\"})", "legendFormat": "Slowest connection", "refId": "B"}
+      ],
+      "title": "Latency to Cloudflare",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Traffic the game server on each node sends. The bridge counts it as received.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "Bps"
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 58},
+      "id": 28,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum by(node) (rate(node_network_receive_bytes_total{device=\"sj-game\"}[$__rate_interval]))", "legendFormat": "{{node}}", "refId": "A"}],
+      "title": "Game Traffic Sent",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Joins refused because the simulation ran late. A server counts as overloaded after running 40 ms or more behind for most of ten seconds. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [{"matcher": {"id": "byName", "options": "Refused while overloaded"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]}]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 58},
+      "id": 29,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"overload\"}[$__interval])))", "legendFormat": "Refused while overloaded", "refId": "A"}],
+      "title": "Overload Refusals",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "CPU used on each client, across all its cores and jobs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "max": 100,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "percent"
+        }
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 66},
+      "id": 30,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "100 - (avg by(node) (rate(node_cpu_seconds_total{mode=\"idle\"}[$__rate_interval])) * 100)", "legendFormat": "{{node}}", "refId": "A"}],
+      "title": "Host CPU",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "CPU temperature of each client. The fan starts at 70 C and runs at full speed at 80 C.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 85, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never", "thresholdsStyle": {"mode": "dashed"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "orange", "value": 70}, {"color": "red", "value": 80}]},
+          "unit": "celsius"
+        }
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 66},
+      "id": 31,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "max by(node) (node_thermal_zone_temp{type=\"cpu-thermal\"})", "legendFormat": "{{node}}", "refId": "A"}],
+      "title": "Host Temperature",
+      "type": "timeseries"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 74}, "id": 106, "title": "Errors and Disconnects", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests answered with HTTP 5xx in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 75},
+      "id": 32,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [
+        {"expr": "round(sum (((increase(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__range]) and present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__range)) or (last_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__range]) unless present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__range))))) or vector(0)", "instant": true, "range": false, "refId": "A"}
+      ],
+      "title": "HTTP 5xx",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests the tunnel could not deliver to the proxy in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 75},
+      "id": 33,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(cloudflared_tunnel_request_errors{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Undelivered",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Share of public requests that failed in the selected time range.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 2,
+          "noValue": "0",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 0.01}, {"color": "red", "value": 0.05}]},
+          "unit": "percentunit"
+        }
+      },
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 75},
+      "id": 34,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [
+        {"expr": "((sum(((increase(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__range]) and present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__range)) or (last_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__range]) unless present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__range)))) or vector(0)) + (sum(increase(cloudflared_tunnel_request_errors{job=\"scrapjack-tunnel\"}[$__range])) or vector(0))) / (sum(increase(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[$__range])) > 0)", "instant": true, "range": false, "refId": "A"}
+      ],
+      "title": "Error Rate",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Game server and tunnel tasks Nomad restarted in the selected time range, for example after a crash or failed health checks. A restart disconnects every player on that server.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 75},
+      "id": 35,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "count(count_over_time(nomad_client_allocs_restart{exported_job=~\"scrapjack|scrapjack-tunnel\"}[$__range])) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Tasks Restarted",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Game server and tunnel tasks stopped for passing their memory limit in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 75},
+      "id": 36,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "count(count_over_time(nomad_client_allocs_oom_killed{exported_job=~\"scrapjack|scrapjack-tunnel\"}[$__range])) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Out of Memory",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Connections between the tunnel and Cloudflare that closed in the selected time range. Players carried by them have to reconnect.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 75},
+      "id": 37,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(quic_client_closed_connections{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Edge Drops",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Failed public requests. 503 also covers a full or overloaded server and times when no server runs. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [{"matcher": {"id": "byName", "options": "Undelivered"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}]
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 78},
+      "id": 38,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "round(sum by(status_code) (((increase(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__interval]) and present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__interval)) or (last_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[$__interval]) unless present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"5..\"}[1h] offset $__interval)))))", "legendFormat": "HTTP {{status_code}}", "refId": "A"},
+        {"expr": "round(sum (increase(cloudflared_tunnel_request_errors{job=\"scrapjack-tunnel\"}[$__interval])))", "legendFormat": "Undelivered", "refId": "B"}
+      ],
+      "title": "Public Errors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players the servers or a room's host disconnected. Players who leave or lose their connection are not counted. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        }
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 78},
+      "id": 39,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(server) (increase(scrapjack_kicked_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Forced Disconnects by Server",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Game server starts, from deploys and restarts alike, and closed connections between the tunnel and Cloudflare. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Game server starts"}, "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Edge drops"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 78},
+      "id": 40,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "count(max_over_time(nomad_client_allocs_running{exported_job=\"scrapjack\"}[$__interval]) unless max_over_time(nomad_client_allocs_running{exported_job=\"scrapjack\"}[2m] offset $__interval)) or vector(0)", "legendFormat": "Game server starts", "refId": "A"},
+        {"expr": "round(sum (increase(quic_client_closed_connections{job=\"scrapjack-tunnel\"}[$__interval])))", "legendFormat": "Edge drops", "refId": "B"}
+      ],
+      "title": "Starts and Edge Drops",
+      "type": "timeseries"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 87}, "id": 107, "title": "Refusals", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Refused joins, and nicknames the filter replaced. The limits per network cap rooms, players, and seats in one public room. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "full"}, "properties": [{"id": "displayName", "value": "Server or room full"}, {"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "overload"}, "properties": [{"id": "displayName", "value": "Server overloaded"}, {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "rate"}, "properties": [{"id": "displayName", "value": "Too many requests"}, {"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "rooms"}, "properties": [{"id": "displayName", "value": "Room limit"}, {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "players"}, "properties": [{"id": "displayName", "value": "Player limit"}, {"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "seats"}, "properties": [{"id": "displayName", "value": "Seat limit"}, {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "barred"}, "properties": [{"id": "displayName", "value": "Network in cooldown"}, {"id": "color", "value": {"fixedColor": "dark-red", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "removed"}, "properties": [{"id": "displayName", "value": "Barred from room"}, {"id": "color", "value": {"fixedColor": "super-light-purple", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "name"}, "properties": [{"id": "displayName", "value": "Nickname filtered"}, {"id": "color", "value": {"fixedColor": "super-light-blue", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 11, "w": 14, "x": 0, "y": 88},
+      "id": 41,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(reason) (increase(scrapjack_refused_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "{{reason}}", "refId": "A"}],
+      "title": "Refusals by Reason",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Refused joins, and nicknames the filter replaced. The limits per network cap rooms, players, and seats in one public room. Totals in the selected time range.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "full"}, "properties": [{"id": "displayName", "value": "Server or room full"}]},
+          {"matcher": {"id": "byName", "options": "overload"}, "properties": [{"id": "displayName", "value": "Server overloaded"}]},
+          {"matcher": {"id": "byName", "options": "rate"}, "properties": [{"id": "displayName", "value": "Too many requests"}]},
+          {"matcher": {"id": "byName", "options": "rooms"}, "properties": [{"id": "displayName", "value": "Room limit"}]},
+          {"matcher": {"id": "byName", "options": "players"}, "properties": [{"id": "displayName", "value": "Player limit"}]},
+          {"matcher": {"id": "byName", "options": "seats"}, "properties": [{"id": "displayName", "value": "Seat limit"}]},
+          {"matcher": {"id": "byName", "options": "barred"}, "properties": [{"id": "displayName", "value": "Network in cooldown"}]},
+          {"matcher": {"id": "byName", "options": "removed"}, "properties": [{"id": "displayName", "value": "Barred from room"}]},
+          {"matcher": {"id": "byName", "options": "name"}, "properties": [{"id": "displayName", "value": "Nickname filtered"}]}
+        ]
+      },
+      "gridPos": {"h": 11, "w": 10, "x": 14, "y": 88},
+      "id": 42,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(reason) (increase(scrapjack_refused_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{reason}}", "range": false, "refId": "A"}],
+      "title": "Refusals Total",
+      "type": "bargauge"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 99}, "id": 108, "title": "Kicks and Abuse", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players disconnected for sending too many or invalid messages in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 100},
+      "id": 43,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_kicked_total{job=\"scrapjack\",reason=~\"flood|invalid\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Flooding or Bad Data",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Networks barred in the selected time range. Three kicks for flooding, invalid messages or unfair play within ten minutes bar a network for 15 minutes. Repeats double that, up to four hours.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 100},
+      "id": 44,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_cooldowns_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Cooldowns Started",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Attempts to join from barred networks in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 100},
+      "id": 45,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"barred\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Blocked by Cooldown",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Requests refused for coming too fast in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 100},
+      "id": 46,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"rate\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Rate Limited",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Joins refused because one network held too many rooms, players or seats in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 100},
+      "id": 47,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=~\"rooms|players|seats\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Over Network Limits",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Nicknames the filter replaced in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "blue", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 100},
+      "id": 48,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"name\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Nicknames Filtered",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players disconnected, by reason. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "unfair"}, "properties": [{"id": "displayName", "value": "Unfair play"}, {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "flood"}, "properties": [{"id": "displayName", "value": "Message flooding"}, {"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "invalid"}, "properties": [{"id": "displayName", "value": "Invalid messages"}, {"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "removed"}, "properties": [{"id": "displayName", "value": "Removed by host"}, {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "unready"}, "properties": [{"id": "displayName", "value": "Did not get ready"}, {"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 11, "x": 0, "y": 103},
+      "id": 49,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(reason) (increase(scrapjack_kicked_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "{{reason}}", "refId": "A"}],
+      "title": "Kicks by Reason",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players disconnected in the selected time range, by reason.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "unfair"}, "properties": [{"id": "displayName", "value": "Unfair play"}]},
+          {"matcher": {"id": "byName", "options": "flood"}, "properties": [{"id": "displayName", "value": "Message flooding"}]},
+          {"matcher": {"id": "byName", "options": "invalid"}, "properties": [{"id": "displayName", "value": "Invalid messages"}]},
+          {"matcher": {"id": "byName", "options": "removed"}, "properties": [{"id": "displayName", "value": "Removed by host"}]},
+          {"matcher": {"id": "byName", "options": "unready"}, "properties": [{"id": "displayName", "value": "Did not get ready"}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 6, "x": 11, "y": 103},
+      "id": 50,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(reason) (increase(scrapjack_kicked_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{reason}}", "range": false, "refId": "A"}],
+      "title": "Kicks Total",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Networks barred at the time, and cooldowns started. Every server reports the same number of active cooldowns, so the highest value is shown.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 3, "drawStyle": "line", "fillOpacity": 10, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Active"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Started"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.drawStyle", "value": "bars"}, {"id": "custom.fillOpacity", "value": 70}, {"id": "custom.barAlignment", "value": -1}, {"id": "custom.lineWidth", "value": 1}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 7, "x": 17, "y": 103},
+      "id": 51,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "max(scrapjack_cooldowns_active{job=\"scrapjack\"})", "legendFormat": "Active", "refId": "A"},
+        {"expr": "round(sum (increase(scrapjack_cooldowns_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "Started", "refId": "B"}
+      ],
+      "title": "Cooldowns",
+      "type": "timeseries"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 111}, "id": 109, "title": "Public Tunnel", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Connections from all tunnel copies to Cloudflare. Each copy keeps four.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "noValue": "0",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 1}, {"color": "green", "value": 8}]},
+          "unit": "none"
+        }
+      },
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 112},
+      "id": 52,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(cloudflared_tunnel_ha_connections{job=\"scrapjack-tunnel\"}) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Edge Connections",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "short"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 112},
+      "id": 53,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Requests",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests per second over the last five minutes.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 2, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 112},
+      "id": 54,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(rate(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[5m]))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Requests/s",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests answered with HTTP 4xx in the selected time range. Scanners probing unknown paths show up here.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "short"}},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 112},
+      "id": 55,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [
+        {"expr": "round(sum (((increase(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"4..\"}[$__range]) and present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"4..\"}[1h] offset $__range)) or (last_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"4..\"}[$__range]) unless present_over_time(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\",status_code=~\"4..\"}[1h] offset $__range))))) or vector(0)", "instant": true, "range": false, "refId": "A"}
+      ],
+      "title": "Rejected (4xx)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Data sent to public players in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 1, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "bytes"}},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 112},
+      "id": 56,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(increase(quic_client_sent_bytes{job=\"scrapjack-tunnel\"}[$__range])) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Data Sent",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Packets lost between the tunnel and Cloudflare in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "short"}},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 112},
+      "id": 57,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(quic_client_lost_packets{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
+      "title": "Lost Packets",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Each copy of the public tunnel.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Edge Connections"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 1}, {"color": "green", "value": 4}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Requests/s"}, "properties": [{"id": "decimals", "value": 2}]},
+          {"matcher": {"id": "byName", "options": "Latency"}, "properties": [{"id": "unit", "value": "ms"}]},
+          {"matcher": {"id": "byName", "options": "Uptime"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}]}
+        ]
+      },
+      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 115},
+      "id": 58,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Node"}]},
+      "targets": [
+        {"expr": "max by(node, version) (label_replace(cloudflared_tunnel_ha_connections{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node, version) max by(ip, node, version) (label_replace(build_info{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "max by(node, version) (label_replace(cloudflared_tunnel_concurrent_requests_per_tunnel{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node, version) max by(ip, node, version) (label_replace(build_info{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "max by(node, version) (label_replace(rate(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[5m]), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node, version) max by(ip, node, version) (label_replace(build_info{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "max by(node, version) (label_replace(avg by(instance) (quic_client_smoothed_rtt{job=\"scrapjack-tunnel\"}), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node, version) max by(ip, node, version) (label_replace(build_info{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "max by(node, version) (label_replace((time() - process_start_time_seconds{job=\"scrapjack-tunnel\"}), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node, version) max by(ip, node, version) (label_replace(build_info{job=\"scrapjack-tunnel\"}, \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\"))))", "format": "table", "instant": true, "range": false, "refId": "E"}
+      ],
+      "title": "Tunnel Copies",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 2, "Value #B": 3, "Value #C": 4, "Value #D": 5, "Value #E": 6, "node": 0, "version": 1},
+            "renameByName": {"Value #A": "Edge Connections", "Value #B": "Open Requests", "Value #C": "Requests/s", "Value #D": "Latency", "Value #E": "Uptime", "node": "Node", "version": "cloudflared Version"}
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests per second by HTTP status.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 25, "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "reqps"
+        }
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 120},
+      "id": 59,
+      "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "sum by(status_code) (rate(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\"}[$__rate_interval]))", "legendFormat": "{{status_code}}", "refId": "A"}],
+      "title": "Requests by Status",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Public requests per second through each tunnel copy.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "reqps"
+        }
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 120},
+      "id": 60,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "max by(node) (label_replace(rate(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[$__rate_interval]), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\") * on(ip) group_left(node) max by(ip, node) (label_replace((up{job=\"nomad-clients\"} * 0 + 1), \"ip\", \"$1\", \"instance\", \"([^:]+):.*\")))", "legendFormat": "{{node}}", "refId": "A"}
+      ],
+      "title": "Requests by Copy",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Data between the tunnel and Cloudflare.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "Bps"
+        }
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 120},
+      "id": 61,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum(rate(quic_client_sent_bytes{job=\"scrapjack-tunnel\"}[$__rate_interval]))", "legendFormat": "To players", "refId": "A"},
+        {"expr": "sum(rate(quic_client_receive_bytes{job=\"scrapjack-tunnel\"}[$__rate_interval]))", "legendFormat": "From players", "refId": "B"}
+      ],
+      "title": "Tunnel Traffic",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "CPU used as a share of what each task reserves. A task may pass 100% while its host has CPU to spare.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "percent"
+        }
+      },
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 129},
+      "id": 62,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "max by(node, task) (100 * avg_over_time(nomad_client_allocs_cpu_total_ticks{exported_job=\"scrapjack-tunnel\",task=~\"caddy|cloudflared\"}[2m]) / nomad_client_allocs_cpu_allocated{exported_job=\"scrapjack-tunnel\",task=~\"caddy|cloudflared\"})", "legendFormat": "{{node}} {{task}}", "refId": "A"}
+      ],
+      "title": "Tunnel CPU",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Memory each tunnel task uses.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bytes"
+        },
+        "overrides": [
+          {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]}
+        ]
+      },
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 129},
+      "id": 63,
+      "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "max by(node, task) (nomad_client_allocs_memory_usage{exported_job=\"scrapjack-tunnel\",task=~\"caddy|cloudflared\"})", "legendFormat": "{{node}} {{task}}", "refId": "A"},
+        {"expr": "max(nomad_client_allocs_memory_max_allocated{exported_job=\"scrapjack-tunnel\",task=~\"caddy|cloudflared\"})", "legendFormat": "Limit", "refId": "B"}
+      ],
+      "title": "Tunnel Memory",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["homelab", "scrapjack"],
+  "templating": {
+    "list": [
+      {
+        "current": {"selected": false, "text": "Prometheus", "value": "prometheus"},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Datasource",
+        "multi": false,
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      }
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Scrapjack",
+  "uid": "scrapjack",
+  "version": 1
+}

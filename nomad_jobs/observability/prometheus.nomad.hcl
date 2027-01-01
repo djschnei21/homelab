@@ -3,7 +3,7 @@ job "prometheus" {
   namespace   = "default"
 
   meta {
-    version = "2027-01-01-v1"
+    version = "2027-01-01-v2"
   }
 
   group "prometheus" {
@@ -215,6 +215,13 @@ EOF
       template {
         data            = file("grafana/dashboards/infrastructure.json")
         destination     = "local/provisioning/dashboards/infrastructure.json"
+        left_delimiter  = "[["
+        right_delimiter = "]]"
+      }
+
+      template {
+        data            = file("grafana/dashboards/scrapjack.json")
+        destination     = "local/provisioning/dashboards/scrapjack.json"
         left_delimiter  = "[["
         right_delimiter = "]]"
       }

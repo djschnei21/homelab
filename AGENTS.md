@@ -36,6 +36,7 @@ This homelab uses HashiCorp Nomad to run the Scrapjack game server and its suppo
   - `shared/` - Game routes both proxies load
   - `tailscale/` - tailscale-proxy job
   - `tunnel/` - scrapjack-tunnel job and the public hostname
+- `grafana/dashboards/` - Dashboards Grafana loads from `prometheus.nomad.hcl`
 - `nomad_acl/policies/` - Least-privilege ACL policies for CI tokens
 - `nomad_namespaces/` - Namespace definitions (bitcoin-ns, kept for the retired volumes)
 - `nomad_volumes/` - iSCSI volume specs in `iscsi/`
@@ -236,9 +237,15 @@ check fails while Cloudflare is unreachable and has no `check_restart`. Such a c
 stays in the catalog, so Prometheus keeps scraping it.
 
 **Metrics.** Prometheus finds the game servers and tunnel copies through the catalog
-and reloads its configuration when they change. `grafana/dashboards/infrastructure.json`
-has panels for both. Every game server reports the same `scrapjack_cooldowns_active`, so
-take its maximum.
+and reloads its configuration when they change. `grafana/dashboards/scrapjack.json` is
+the Scrapjack dashboard in Grafana. It covers players and rooms, capacity, server
+health, performance, errors, refusals, kicks and the tunnel. Every game server reports
+the same `scrapjack_cooldowns_active`, so take its maximum.
+
+The game servers export no per-mode, match, tick, latency or version metrics. CPU and
+memory come from Nomad, matched to a server through the client's address. The dashboard
+repeats the number of servers and `MAX_ROOMS` from the game job, and the test below
+fails when they differ. Totals on the dashboard cover the selected time range.
 
 `scripts/scrapjack-tunnel_test.sh` checks all of this, and serves both sites when
 `caddy` is on `PATH`.
