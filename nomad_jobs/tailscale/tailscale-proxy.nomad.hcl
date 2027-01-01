@@ -3,7 +3,7 @@ job "tailscale-proxy" {
   namespace   = "default"
 
   meta {
-    version = "2027-01-01-v1"
+    version = "2027-01-01-v2"
   }
 
   group "proxy" {
@@ -67,17 +67,14 @@ def svc(name):
     inst = data[0]
     return inst["Address"], inst["Port"]
 
-# The game site is optional. While its service is missing, keep the last
-# address, or leave the site out, so the other sites keep updating.
-game_last = None
-
-def game_svc():
-    global game_last
-    try:
-        game_last = svc("scrapjack")
-    except Exception as e:
-        print(f"scrapjack lookup failed: {e}", flush=True)
-    return game_last
+# The game servers on pinode2, pinode3 and pinode4, in the order of SJ_PEERS
+# in the scrapjack job. The list is fixed, so a game server that restarts
+# leaves the Caddyfile unchanged.
+GAME_UPSTREAMS = (
+    "192.168.68.51:18480",
+    "192.168.68.64:18480",
+    "192.168.68.52:18480",
+)
 
 def site(name, upstream):
     return f'''https://{name}.{TAILNET} {{
@@ -101,17 +98,75 @@ GAME_SERVER = """  servers tailscale/scrapjack:443 {
   }
 """
 
-# /healthz is for Nomad's direct check. Caddy replaces X-Forwarded-For by
-# default. X-Real-IP is overwritten and other client address headers are
-# dropped. Each default response header has its own line, because one block
-# would apply them only when all are missing. The timeouts end once response
-# headers arrive, so WebSockets stay open. stream_close_delay keeps matches
-# connected when a move of another site reloads Caddy.
+# Caddy replaces X-Forwarded-For by default. X-Real-IP is overwritten. Other
+# client address headers are dropped, and so are the X-SJ-* headers that only
+# the proxy and the game servers set. The timeouts end once response headers
+# arrive, so WebSockets stay open. stream_close_delay keeps matches connected
+# when a move of another site reloads Caddy. Every route of the game site
+# uses these settings.
+GAME_PROXY = """header_up X-Real-IP {remote_host}
+header_up -Forwarded
+header_up -X-Client-IP
+header_up -X-Cluster-Client-IP
+header_up -True-Client-IP
+header_up -CF-Connecting-IP
+header_up -Fastly-Client-IP
+header_up -X-SJ-*
+header_up -Tailscale-*
+stream_close_delay 1h
+transport http {
+  dial_timeout 3s
+  response_header_timeout 30s
+}
+"""
+
+# The first healthy server is the front. lb_policy first would retry the
+# same server, so fail_duration sets aside a server that refuses a
+# connection and the retry goes to the next one. Two failed checks in a row
+# take a server out, so one slow answer does not move the front.
+GAME_FRONT = """lb_policy first
+lb_try_duration 5s
+fail_duration 10s
+max_fails 1
+health_uri /healthz
+health_interval 3s
+health_timeout 2s
+health_fails 2
+"""
+
+def indent(text, n):
+    return "".join(" " * n + line if line.strip() else line for line in text.splitlines(True))
+
+def game_proxy(upstreams, extra=""):
+    return f"reverse_proxy {' '.join(upstreams)} {{\n{indent(extra + GAME_PROXY, 2)}}}\n"
+
+# /n/<number>/<process>/<room> carries match connections to that server.
+def game_node(n, upstream):
+    return f"""handle_path /n/{n}/* {{
+  @room{n} {{
+    method GET
+    header_regexp Connection "(?i)(^|[ ,])upgrade($|[ ,])"
+    header_regexp Upgrade (?i)^websocket$
+    path_regexp ^/[A-Za-z0-9_-]{{1,64}}/[A-Za-z0-9_-]{{1,64}}$
+    not path /healthz/* /peer/*
+  }}
+  handle @room{n} {{
+{indent(game_proxy([upstream]), 4)}  }}
+  handle {{
+    respond 404
+  }}
+}}
+
+"""
+
+# /healthz is for direct checks and /peer is for traffic between game
+# servers. Each default response header has its own line, because one block
+# would apply them only when all are missing.
 GAME_SITE = """https://scrapjack.TAILNET {
   bind tailscale/scrapjack
 
-  @health path /healthz /healthz/*
-  handle @health {
+  @hidden path /healthz /healthz/* /peer /peer/*
+  handle @hidden {
     respond 404
   }
 
@@ -127,33 +182,27 @@ GAME_SITE = """https://scrapjack.TAILNET {
   header ?Referrer-Policy same-origin
   header ?X-Frame-Options SAMEORIGIN
 
-  reverse_proxy UPSTREAM {
-    header_up X-Real-IP {remote_host}
-    header_up -Forwarded
-    header_up -X-Client-IP
-    header_up -X-Cluster-Client-IP
-    header_up -True-Client-IP
-    header_up -CF-Connecting-IP
-    header_up -Fastly-Client-IP
-    header_up -X-SJ-Proxy
-    header_up -Tailscale-*
-    stream_close_delay 1h
-    transport http {
-      dial_timeout 3s
-      response_header_timeout 30s
-    }
+ROUTES  @nodes path /n /n/*
+  handle @nodes {
+    respond 404
   }
+
+  handle {
+FRONT  }
 }
 """
 
-def game_site(upstream):
-    return GAME_SITE.replace("TAILNET", TAILNET).replace("UPSTREAM", upstream)
+def game_site():
+    routes = "".join(game_node(n, u) for n, u in enumerate(GAME_UPSTREAMS, 1))
+    front = game_proxy(GAME_UPSTREAMS, GAME_FRONT)
+    return (GAME_SITE.replace("TAILNET", TAILNET)
+            .replace("ROUTES", indent(routes, 2))
+            .replace("FRONT", indent(front, 4)))
 
 def render():
     grafana = svc("grafana")
     prometheus = svc("prometheus")
-    game = game_svc()
-    extra = "\n" + game_site(f"{game[0]}:{game[1]}") if game else ""
+    extra = "\n" + game_site()
     return f'''{{
   auto_https disable_redirects
 {GAME_SERVER}  servers {{
