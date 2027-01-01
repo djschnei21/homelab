@@ -15,6 +15,9 @@ table inet sj_firewall {
 	set game_local { type ifname; }
 	set tunnel_local { type ifname; }
 
+	# Addresses of Cloudflare's bootstrap API, looked up by the host.
+	set bootstrap { type ipv4_addr; }
+
 	set edge { type ipv4_addr; elements = { $edge } }
 	set resolvers { type ipv4_addr; elements = { $resolvers } }
 
@@ -63,6 +66,7 @@ table inet sj_firewall {
 		ct status dnat counter name dropped_out drop
 		ip daddr @edge tcp dport $edge_port accept
 		ip daddr @edge udp dport $edge_port accept
+		ip daddr @bootstrap tcp dport $bootstrap_port accept
 		counter name dropped_out drop
 	}
 

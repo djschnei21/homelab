@@ -304,14 +304,16 @@ The `sj_firewall` Ansible role gives each client two container networks,
 and an nftables table `inet sj_firewall` that loads before Nomad starts.
 Game servers accept connections only from the clients and open them only to
 other game servers. The tunnel reaches only game servers, Cloudflare's
-tunnel endpoints on port 7844 and public DNS. Only Prometheus reaches its
-metrics. Everything else is dropped. A caller on the same client arrives
+tunnel endpoints on port 7844, its bootstrap API `api.cftunnel.com` on 443
+and public DNS. Only Prometheus reaches its metrics. Everything else is dropped. A caller on the same client arrives
 from the bridge gateway.
 
 The `sj-firewall` system job renders the current addresses from discovery.
 `sj-firewall-feed.service` on the host checks them and loads them. A bad or
-missing feed keeps the last good entries. Subnets, resolvers and Cloudflare
-endpoints are in `bootstrap/nomad/roles/sj_firewall/files/config.json`.
+missing feed keeps the last good entries. The same service looks up
+`api.cftunnel.com` every five minutes and accepts only addresses in
+Cloudflare's published ranges. Subnets, resolvers, Cloudflare endpoints and
+ranges are in `bootstrap/nomad/roles/sj_firewall/files/config.json`.
 
 The weekly patch applies the role to each drained client. The same role
 sets unlimited template retries in `client.hcl`.

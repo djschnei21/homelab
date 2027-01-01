@@ -31,7 +31,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # --- loader, rules and guard
 if python3 -B - "$FILES" "$TMP" "$JOB" <<'PY'; then
-import importlib.machinery, importlib.util, io, ipaddress, json, os, re, subprocess, sys, types
+import importlib.machinery, importlib.util, io, ipaddress, json, os, re, socket, struct, sys, types
 
 files, tmp, job = sys.argv[1:]
 os.environ.update(SJ_FIREWALL_CONF=files, SJ_FIREWALL_RUN=f"{tmp}/run", SJ_FIREWALL_CNI=f"{tmp}/cni",
@@ -125,7 +125,10 @@ check("game egress is only to game servers", chain("from_game")[:-1] ==
 check("tunnel egress list", [l for l in chain("from_tunnel") if l.endswith(("accept", "to_peer"))] == [
     "ip daddr @resolvers udp dport 53 accept", "ip daddr @resolvers tcp dport 53 accept",
     "meta l4proto tcp ct original ip daddr . ct original proto-dst @games jump to_peer",
-    "ip daddr @edge tcp dport 7844 accept", "ip daddr @edge udp dport 7844 accept"])
+    "ip daddr @edge tcp dport 7844 accept", "ip daddr @edge udp dport 7844 accept",
+    "ip daddr @bootstrap tcp dport 443 accept"])
+check("the bootstrap set starts empty", "set bootstrap { type ipv4_addr; }" in r)
+check("bootstrap is api.cftunnel.com", c["bootstrap"]["host"] == "api.cftunnel.com" and len(c["bootstrap"]["ranges"]) == 15)
 check("game ingress only through the mapped port", chain("to_game")[0] == "ct status dnat tcp dport 8080 jump game_callers")
 check("tunnel ingress only through the mapped metrics port", chain("to_tunnel")[0] == "ct status dnat tcp dport 2000 jump tunnel_callers")
 check("clients reach the game", "ip saddr @clients accept" in chain("game_callers"))
@@ -169,7 +172,10 @@ class Host:
     def __call__(self, *argv, stdin=None, check=True):
         rc, out = 0, ""
         a = list(argv)
-        if a[0] == "nft" and a[1] == "-f":
+        if a[:3] == ["nft", "-c", "-f"]:
+            self.tried = stdin
+            rc = 1 if self.fail else 0
+        elif a[0] == "nft" and a[1] == "-f":
             if self.fail:
                 rc = 1
             else:
@@ -209,7 +215,18 @@ fw.run = h
 fw.sysctl = lambda *a: None
 cni = [fw.cni_path(c, k) for k in ("game", "tunnel")]
 
+def no_lookup(*a):
+    raise AssertionError("lookup at startup")
+fw.resolve = no_lookup
+fw.check(c)
+check("check tests filled sets and loads nothing", "add element inet sj_firewall bootstrap" in h.tried
+      and not h.table and not h.batches and not os.path.exists(fw.RUN_DIR))
 h.fail = True
+try:
+    fw.check(c); ok = False
+except RuntimeError:
+    ok = True
+check("check fails on rules nftables refuses", ok)
 try:
     fw.up(c); ok = False
 except RuntimeError:
@@ -300,8 +317,60 @@ except RuntimeError:
     pass
 check("a failed reload withdraws the networks", not any(map(os.path.exists, cni)))
 
+# --- bootstrap API
+def reply(qid, *addrs, flags=0x8180, cname=False):
+    q = b"\x03api\x08cftunnel\x03com\x00" + struct.pack("!HH", 1, 1)
+    body = b""
+    if cname:
+        body += b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 60, 2) + b"\xc0\x0c"
+    for a in addrs:
+        body += b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 300, 4) + socket.inet_aton(a)
+    return struct.pack("!HHHHHH", qid, flags, 1, len(addrs) + cname, 0, 0) + q + body
+
+check("DNS answers parse", fw.dns_answers(reply(7, "104.18.0.109", "104.18.1.109", cname=True), 7) == ["104.18.0.109", "104.18.1.109"])
+check("a truncated DNS answer is noticed", fw.dns_answers(reply(7, flags=0x8380), 7) is None)
+for name, msg in {"another id": reply(8, "104.18.0.109"), "a query": reply(7, flags=0x0100), "NXDOMAIN": reply(7, flags=0x8183),
+                  "cut short": reply(7, "104.18.0.109")[:-2], "garbage": b"\x00", "cut header": reply(7, "104.18.0.109")[:30]}.items():
+    check(f"DNS reply refused: {name}", rejects(fw.dns_answers, msg, 7))
+
+asked, answers = [], {}
+def fake_resolve(name, server, timeout):
+    asked.append((name, server))
+    if server not in answers:
+        raise socket.timeout("timed out")
+    return answers[server]
+fw.resolve = fake_resolve
+h.fail = False
+fw.up(c)
+check("startup makes no lookup", asked == [])
+bs = fw.Bootstrap(c)
+n = len(h.batches)
+check("a failed first lookup loads nothing", not bs.once() and len(h.batches) == n)
+check("both public resolvers are asked", asked == [("api.cftunnel.com", "1.1.1.1"), ("api.cftunnel.com", "1.0.0.1")])
+answers["1.0.0.1"] = ["104.18.0.109", "8.8.8.8", "192.168.68.50", "104.18.1.109"]
+check("the second resolver stands in", bs.once())
+check("only Cloudflare addresses are loaded", h.batches[-1].endswith("bootstrap { 104.18.0.109, 104.18.1.109 }\n"))
+n = len(h.batches)
+answers.clear()
+check("a failed lookup keeps the addresses", not bs.once() and len(h.batches) == n and len(fw.saved_bootstrap(c)) == 2)
+answers["1.1.1.1"] = ["10.0.0.1", "8.8.4.4"]
+check("an answer outside the ranges keeps the addresses", not bs.once() and len(h.batches) == n)
+answers["1.1.1.1"] = ["172.64.1.1"]
+check("a new address joins the recent ones", bs.once() and len(fw.saved_bootstrap(c)) == 3)
+keep = c["bootstrap"]["keep_seconds"]
+check("old addresses expire", fw.remember(c, {"104.18.0.109": 0}, ["172.64.1.1"], keep) == {"172.64.1.1": keep})
+many = {f"104.18.0.{i}": 100 for i in range(50)}
+check("the number of addresses is bounded", len(fw.remember(c, many, ["172.64.1.1"], 101)) == c["bootstrap"]["max"])
+fw.up(c)
+check("a reload keeps the bootstrap addresses", "172.64.1.1" in h.batches[-1])
+with open(f"{fw.RUN_DIR}/bootstrap.json", "w") as fh:
+    json.dump({"8.8.8.8": 1, "104.18.0.109": 1}, fh)
+check("saved addresses are checked again", list(fw.saved_bootstrap(c)) == ["104.18.0.109"])
+h.table = False
+check("a missing table does not stop the lookups", not bs.once())
+
 with open(f"{tmp}/rules.nft", "w") as fh:
-    fh.write(r + fw.set_commands(fw.to_sets(c, e, {"192.168.68.51", "192.168.68.64"})))
+    fh.write(r + fw.set_commands(fw.to_sets(c, e, {"192.168.68.51", "192.168.68.64"})) + fw.bootstrap_commands(["104.18.0.109"]))
 sys.exit(1 if failed else 0)
 PY
   PASS=$((PASS + 1))
@@ -345,6 +414,11 @@ check "the role never restarts the firewall unit" lacks 'state: restarted' <(sed
 check "templates retry without limit" bash -c "tr -d ' \n' <'$CLIENT' | grep -q 'template{nomad_retry{attempts=0}}'"
 check "Nomad reads the directory the firewall writes" has "cni_config_dir = \"$(sed -n 's/.*"SJ_FIREWALL_CNI", "\(.*\)")/\1/p' "$FILES/sj-firewall")\"" "$CLIENT"
 check "the feed is read from Nomad's data directory" has "\"alloc_dir\": \"$(sed -n 's/^data_dir *= *"\(.*\)"/\1/p' "$CLIENT")/alloc\"" "$FILES/config.json"
+check "the role tests new rules before installing them" awk '
+  /sj-firewall", check\]/ { tested = 1 }
+  /dest: "\{\{ sj_firewall_(conf_dir|bin) \}\}/ { n++; if (!tested) bad = 1 }
+  END { exit !(tested && n == 2 && !bad) }
+' "$ROLE/tasks/main.yml"
 check "bootstrap applies the role" has 'name: sj_firewall' "$ROOT/bootstrap/nomad/roles/nomad_client/tasks/main.yml"
 check "the patch playbook applies the role while drained" awk '
   /- name: Wait for drain to complete/ { drained = 1 }

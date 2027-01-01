@@ -13,6 +13,43 @@
       - python3
     state: present
 
+# Nomad requires the firewall, so rules that fail to load would keep it
+# down after the next boot. Test the new files before they replace the old.
+- name: Test the new firewall files
+  block:
+    - name: Create a staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: sj-firewall-
+      register: sj_firewall_stage
+      changed_when: false
+
+    - name: Stage the new firewall files
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ sj_firewall_stage.path }}/{{ item }}"
+        mode: "0600"
+      loop:
+        - config.json
+        - ruleset.nft
+        - sj-firewall
+      changed_when: false
+
+    - name: Check that the new rules would load
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, "{{ sj_firewall_stage.path }}/sj-firewall", check]
+      environment:
+        SJ_FIREWALL_CONF: "{{ sj_firewall_stage.path }}"
+      changed_when: false
+  always:
+    - name: Remove the staging directory
+      ansible.builtin.file:
+        path: "{{ sj_firewall_stage.path }}"
+        state: absent
+      when: sj_firewall_stage.path is defined
+      changed_when: false
+  when: not ansible_check_mode
+
 - name: Create the firewall directories
   ansible.builtin.file:
     path: "{{ item }}"
