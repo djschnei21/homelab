@@ -537,6 +537,122 @@ def _():
     assert by_title["Servers Up"]["thresholds"]["steps"][-1]["value"] == servers
     assert by_title["Room Use by Server"]["max"] == rooms
 
+# The game metrics and the values their labels take. None marks a free value.
+MODE = {"mode": {"duel", "royale", "tdm"}}
+SEEN = {**MODE, "visibility": {"public", "private"}}
+def words(s):
+    return set(s.split())
+GAME_METRICS = {
+    "players": {}, "rooms": {}, "cooldowns_total": {}, "cooldowns_active": {},
+    "refused_total": {"reason": words("rooms players seats rate barred removed full overload name")},
+    "kicked_total": {"reason": words("flood invalid unfair removed unready")},
+    "players_by_mode": SEEN, "rooms_by_mode": SEEN,
+    "matches_active": MODE, "matches_started_total": MODE, "joins_total": MODE,
+    "matches_ended_total": {**MODE, "outcome": words("finished abandoned cancelled failed")},
+    "rooms_limit": {}, "match_slots_used": {}, "match_slots_limit": {}, "match_queue": {},
+    "full_total": {"reason": words("server slots lobbies room")},
+    "tick_lateness_max_seconds": {}, "overloaded": {}, "overloads_total": {},
+    "drops_total": {}, "reconnects_total": {}, "slow_clients_total": {},
+    "leaves_total": {"reason": words("left lost idle afk drops error kicked other")},
+    "errors_total": {"source": words("http matchmaking join room process")},
+    "rejected_total": {"reason": words("outdated bad_request started not_found expired origin http_rate ws_rate ws_limit unavailable other")},
+    "corrections_total": {"kind": words("speed air bounds pose terrain aim other")},
+    "untrusted_proxy_total": {"reason": words("source secret")},
+    "build_info": {"version": None, "build": None}, "start_time_seconds": {},
+    "peer_up": {"peer": None},
+    "peer_failures_total": {"kind": words("down join build discovery")},
+}
+HISTOGRAMS = {"match_duration_seconds": MODE, "match_wait_seconds": MODE, "tick_lateness_seconds": {}, "player_rtt_seconds": {}}
+SERIES = dict(GAME_METRICS)
+for h, labels in HISTOGRAMS.items():
+    SERIES.update({f"{h}_sum": labels, f"{h}_count": labels, f"{h}_bucket": {**labels, "le": None}})
+SELECTOR = re.compile(r"\bscrapjack_(\w+)(?:\{([^}]*)\})?")
+MATCHER = re.compile(r'\s*(\w+)\s*(=~|!~|!=|=)\s*"([^"]*)"\s*(?:,|$)')
+
+def selectors(expr):
+    """(series, [(label, op, value)]) for each game series in a query."""
+    out = []
+    for name, body in SELECTOR.findall(expr):
+        assert name in SERIES, f"unknown metric scrapjack_{name}"
+        found, at = [], 0
+        while at < len(body):
+            m = MATCHER.match(body, at)
+            assert m, f"cannot read {body!r}"
+            found.append(m.groups())
+            at = m.end()
+        out.append((name, found))
+    return out
+
+def grouped(expr):
+    return {l.strip() for g in re.findall(r"\bby\s*\(([^)]*)\)", expr) for l in g.split(",") if l.strip()}
+
+@check("the dashboard shows every game metric")
+def _():
+    used = {name for e in exprs_of(json.loads(read(DASH))["panels"]) for name, _ in selectors(e)}
+    assert not set(GAME_METRICS) - used, sorted(set(GAME_METRICS) - used)
+    for h in HISTOGRAMS:
+        assert f"{h}_sum" in used and f"{h}_count" in used, h
+
+@check("the dashboard uses only labels and values the game exports")
+def _():
+    for e in exprs_of(json.loads(read(DASH))["panels"]):
+        found = selectors(e)
+        for name, matchers in found:
+            assert ("job", "=", "scrapjack") in matchers, e
+            for label, op, value in matchers:
+                if label in ("job", "server"):
+                    continue
+                assert label in SERIES[name], f"scrapjack_{name} has no label {label}"
+                allowed = SERIES[name][label]
+                if allowed is not None:
+                    values = set(value.split("|")) if "~" in op else {value}
+                    assert values <= allowed, f"scrapjack_{name} {label}: {sorted(values - allowed)}"
+        if found:
+            # ip and node come from joining Nomad's metrics.
+            known = {"server", "ip", "node"}.union(*(SERIES[name] for name, _ in found))
+            assert grouped(e) <= known, f"{sorted(grouped(e) - known)} in {e}"
+
+@check("every value a game panel groups by has a readable name")
+def _():
+    for p in json.loads(read(DASH))["panels"]:
+        named = set()
+        for o in p.get("fieldConfig", {}).get("overrides", []):
+            props = {x["id"]: x["value"] for x in o["properties"]}
+            if o["matcher"]["id"] == "byName" and "displayName" in props:
+                named.add(o["matcher"]["options"])
+            for mp in props.get("mappings", []):
+                named |= set(mp["options"])
+        for t in p.get("targets", []):
+            found = selectors(t["expr"])
+            shown = set(re.findall(r"\{\{(\w+)\}\}", t.get("legendFormat", "")))
+            if p["type"] == "table":
+                shown = grouped(t["expr"]) & {"mode", "visibility"}
+            for label in shown - {"server", "peer"}:
+                for name, matchers in found:
+                    allowed = SERIES[name].get(label)
+                    if allowed is None:
+                        continue
+                    for l, op, value in matchers:
+                        if l == label and op in ("=", "=~"):
+                            allowed = allowed & set(value.split("|"))
+                    assert allowed <= named, f"{p['title']}: {sorted(allowed - named)}"
+            for label in shown:
+                assert not found or label in grouped(t["expr"]), f"{p['title']}: legend uses {label}"
+
+@check("averages from histograms cannot divide by zero")
+def _():
+    for e in exprs_of(json.loads(read(DASH))["panels"]):
+        for h in HISTOGRAMS:
+            if f"scrapjack_{h}_sum" in e:
+                assert re.search(rf"/ \(sum (?:by\([^)]*\) )?\(increase\(scrapjack_{h}_count\{{[^}}]*\}}\[[^\]]*\]\)\) > 0\)", e), e
+        if "histogram_quantile(" in e:
+            assert e.endswith(">= 0"), e
+
+@check("the dashboards stay small enough to embed in a Nomad job")
+def _():
+    total = sum(len(read(f"{DASHBOARDS}/{f}").encode()) for f in os.listdir(os.path.join(ROOT, DASHBOARDS)))
+    assert total <= 256 * 1024, f"{total} bytes"
+
 # ---- real Caddy
 
 SECRET = "5e" * 32

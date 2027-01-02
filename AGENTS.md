@@ -238,14 +238,24 @@ stays in the catalog, so Prometheus keeps scraping it.
 
 **Metrics.** Prometheus finds the game servers and tunnel copies through the catalog
 and reloads its configuration when they change. `grafana/dashboards/scrapjack.json` is
-the Scrapjack dashboard in Grafana. It covers players and rooms, capacity, server
-health, performance, errors, refusals, kicks and the tunnel. Every game server reports
-the same `scrapjack_cooldowns_active`, so take its maximum.
+the Scrapjack dashboard in Grafana. It covers modes and matches, simulation health,
+players and rooms, capacity, server health, performance, errors, refusals, kicks and the
+tunnel. Every game server reports the same `scrapjack_cooldowns_active`, so take its
+maximum.
 
-The game servers export no per-mode, match, tick, latency or version metrics. CPU and
-memory come from Nomad, matched to a server through the client's address. The dashboard
-repeats the number of servers and `MAX_ROOMS` from the game job, and the test below
-fails when they differ. Totals on the dashboard cover the selected time range.
+The game servers export players and rooms by mode, matches and their outcomes, joins
+and wait time, group match slots, tick lateness and overload, player latency, drops and
+leaves, errors, refusals, anti-cheat corrections, and their version and start time. Only
+clustered servers export `scrapjack_peer_up` and `scrapjack_peer_failures_total`. These
+panels stay empty on image 0.5.0 and older. Labels take fixed values, listed in the test
+below. Few players are online at once, so match length and wait time are averages over
+the whole selected range. Sustained tick lateness of 40 ms or more means overload.
+
+CPU and memory come from Nomad, matched to a server through the client's address. The
+dashboard repeats the number of servers and `MAX_ROOMS` from the game job, and the test
+below fails when they differ. Totals on the dashboard cover the selected time range.
+The dashboard files travel inside the `prometheus` job, so the test caps them at 256 KiB
+together.
 
 `scripts/scrapjack-tunnel_test.sh` checks all of this, and serves both sites when
 `caddy` is on `PATH`.

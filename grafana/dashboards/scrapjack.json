@@ -1,6 +1,6 @@
 {
   "annotations": {"list": []},
-  "description": "Players, capacity, health and abuse on the Scrapjack servers.",
+  "description": "Players, matches, capacity, health and abuse on the Scrapjack servers.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -165,7 +165,318 @@
       "title": "Active Cooldowns",
       "type": "stat"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 7}, "id": 102, "title": "Players and Rooms", "type": "row"},
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 7}, "id": 111, "title": "Modes and Matches", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Matches loading, counting down or running right now.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 8},
+      "id": 201,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(scrapjack_matches_active{job=\"scrapjack\"})", "instant": true, "range": false, "refId": "A"}],
+      "title": "Matches in Progress",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Matches begun in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 8},
+      "id": 202,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_matches_started_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Matches Started",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Matches played to a result in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 8},
+      "id": 203,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"finished\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Matches Finished",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Average play time of the matches finished in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 1, "noValue": "None", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "s"}},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 8},
+      "id": 204,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [
+        {"expr": "sum (increase(scrapjack_match_duration_seconds_sum{job=\"scrapjack\"}[$__range])) / (sum (increase(scrapjack_match_duration_seconds_count{job=\"scrapjack\"}[$__range])) > 0)", "instant": true, "range": false, "refId": "A"}
+      ],
+      "title": "Avg Match Length",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Average time from joining a public room to the start of the player's first match in the selected time range.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "decimals": 1,
+          "noValue": "None",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}, {"color": "orange", "value": 60}, {"color": "red", "value": 120}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 8},
+      "id": 205,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [
+        {"expr": "sum (increase(scrapjack_match_wait_seconds_sum{job=\"scrapjack\"}[$__range])) / (sum (increase(scrapjack_match_wait_seconds_count{job=\"scrapjack\"}[$__range])) > 0)", "instant": true, "range": false, "refId": "A"}
+      ],
+      "title": "Avg Wait Time",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Seats taken by players in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 8},
+      "id": 206,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_joins_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Players Joined",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players connected in each mode, stacked. Public and private rooms together.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "drawStyle": "line", "fillOpacity": 25, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Duel"}, "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Battle Royale"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Team Deathmatch"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 11},
+      "id": 207,
+      "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum(scrapjack_players_by_mode{job=\"scrapjack\",mode=\"duel\"})", "legendFormat": "Duel", "refId": "A"},
+        {"expr": "sum(scrapjack_players_by_mode{job=\"scrapjack\",mode=\"royale\"})", "legendFormat": "Battle Royale", "refId": "B"},
+        {"expr": "sum(scrapjack_players_by_mode{job=\"scrapjack\",mode=\"tdm\"})", "legendFormat": "Team Deathmatch", "refId": "C"}
+      ],
+      "title": "Players by Mode",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Matches loading, counting down or running in each mode, stacked.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 3, "drawStyle": "line", "fillOpacity": 25, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Duel"}, "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Battle Royale"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Team Deathmatch"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 11},
+      "id": 208,
+      "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum(scrapjack_matches_active{job=\"scrapjack\",mode=\"duel\"})", "legendFormat": "Duel", "refId": "A"},
+        {"expr": "sum(scrapjack_matches_active{job=\"scrapjack\",mode=\"royale\"})", "legendFormat": "Battle Royale", "refId": "B"},
+        {"expr": "sum(scrapjack_matches_active{job=\"scrapjack\",mode=\"tdm\"})", "legendFormat": "Team Deathmatch", "refId": "C"}
+      ],
+      "title": "Active Matches by Mode",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Matches begun in each mode. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Duel"}, "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Battle Royale"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Team Deathmatch"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 11},
+      "id": 209,
+      "interval": "5m",
+      "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "round(sum (increase(scrapjack_matches_started_total{job=\"scrapjack\",mode=\"duel\"}[$__interval])))", "legendFormat": "Duel", "refId": "A"},
+        {"expr": "round(sum (increase(scrapjack_matches_started_total{job=\"scrapjack\",mode=\"royale\"}[$__interval])))", "legendFormat": "Battle Royale", "refId": "B"},
+        {"expr": "round(sum (increase(scrapjack_matches_started_total{job=\"scrapjack\",mode=\"tdm\"}[$__interval])))", "legendFormat": "Team Deathmatch", "refId": "C"}
+      ],
+      "title": "Matches Started by Mode",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players, rooms and active matches now. The other columns cover the selected time range. Abandoned: players left before a result. Cancelled: too few players or slow loading. Failed: stopped by a server fault. Length counts finished matches, wait counts public rooms.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Mode"}, "properties": [{"id": "mappings", "value": [{"options": {"duel": {"color": "blue", "index": 0, "text": "Duel"}, "royale": {"color": "orange", "index": 1, "text": "Battle Royale"}, "tdm": {"color": "purple", "index": 2, "text": "Team Deathmatch"}}, "type": "value"}]}, {"id": "custom.width", "value": 160}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Abandoned"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Cancelled"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Failed"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Avg Length"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}, {"id": "mappings", "value": [{"options": {"-1": {"color": "text", "index": 0, "text": "None"}}, "type": "value"}]}]},
+          {"matcher": {"id": "byName", "options": "Avg Wait"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}, {"id": "mappings", "value": [{"options": {"-1": {"color": "text", "index": 0, "text": "None"}}, "type": "value"}]}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 60}, {"color": "red", "value": 120}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 19},
+      "id": 210,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Mode"}]},
+      "targets": [
+        {"expr": "sum by(mode) (scrapjack_players_by_mode{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "sum by(mode) (scrapjack_rooms_by_mode{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "sum by(mode) (scrapjack_matches_active{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "round(sum by(mode) (increase(scrapjack_joins_total{job=\"scrapjack\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "round(sum by(mode) (increase(scrapjack_matches_started_total{job=\"scrapjack\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "E"},
+        {"expr": "round(sum by(mode) (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"finished\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "F"},
+        {"expr": "round(sum by(mode) (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"abandoned\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "G"},
+        {"expr": "round(sum by(mode) (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"cancelled\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "H"},
+        {"expr": "round(sum by(mode) (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"failed\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "I"},
+        {"expr": "(sum by(mode) (increase(scrapjack_match_duration_seconds_sum{job=\"scrapjack\"}[$__range])) / (sum by(mode) (increase(scrapjack_match_duration_seconds_count{job=\"scrapjack\"}[$__range])) > 0)) or (sum by(mode) (scrapjack_matches_active{job=\"scrapjack\"}) * 0 - 1)", "format": "table", "instant": true, "range": false, "refId": "J"},
+        {"expr": "(sum by(mode) (increase(scrapjack_match_wait_seconds_sum{job=\"scrapjack\"}[$__range])) / (sum by(mode) (increase(scrapjack_match_wait_seconds_count{job=\"scrapjack\"}[$__range])) > 0)) or (sum by(mode) (scrapjack_matches_active{job=\"scrapjack\"}) * 0 - 1)", "format": "table", "instant": true, "range": false, "refId": "K"}
+      ],
+      "title": "Summary by Mode",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4, "Value #E": 5, "Value #F": 6, "Value #G": 7, "Value #H": 8, "Value #I": 9, "Value #J": 10, "Value #K": 11, "mode": 0},
+            "renameByName": {
+              "Value #A": "Players",
+              "Value #B": "Rooms",
+              "Value #C": "Active",
+              "Value #D": "Joins",
+              "Value #E": "Started",
+              "Value #F": "Finished",
+              "Value #G": "Abandoned",
+              "Value #H": "Cancelled",
+              "Value #I": "Failed",
+              "Value #J": "Avg Length",
+              "Value #K": "Avg Wait",
+              "mode": "Mode"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 25}, "id": 112, "title": "Simulation Health", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "How late each server's simulation ran on average over two minutes or more. Sustained lateness past the 40 ms line means overload. Gaps mean no match ran.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 0.05, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "auto", "thresholdsStyle": {"mode": "dashed"}},
+          "min": 0,
+          "noValue": "No matches running",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "red", "value": 0.04}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 8, "w": 7, "x": 0, "y": 26},
+      "id": 211,
+      "options": {"legend": {"calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum by(server) (increase(scrapjack_tick_lateness_seconds_sum{job=\"scrapjack\"}[max_of($__interval, 2m)])) / (sum by(server) (increase(scrapjack_tick_lateness_seconds_count{job=\"scrapjack\"}[max_of($__interval, 2m)])) > 0)", "legendFormat": "Server {{server}}", "refId": "A"}
+      ],
+      "title": "Tick Lateness",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "The latest single pass of each server's simulation in the last 30 to 60 seconds. A single spike is harmless.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 0.1, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never"},
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 8, "w": 6, "x": 7, "y": 26},
+      "id": 212,
+      "options": {"legend": {"calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "max by(server) (max_over_time(scrapjack_tick_lateness_max_seconds{job=\"scrapjack\"}[max_of($__interval, 1m)]))", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Worst Tick Lateness",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Servers taking no new rooms because their simulation runs late.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 4, "w": 4, "x": 13, "y": 26},
+      "id": 213,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "sum(scrapjack_overloaded{job=\"scrapjack\"})", "instant": true, "range": false, "refId": "A"}],
+      "title": "Overloaded Now",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Times a server became overloaded in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 4, "w": 4, "x": 13, "y": 30},
+      "id": 214,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_overloads_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Overloads",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Round trip between servers and players over five minutes or more, sampled every 4 seconds per player.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 0.1, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "auto"},
+          "min": 0,
+          "noValue": "No players connected",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 8, "w": 7, "x": 17, "y": 26},
+      "id": 215,
+      "options": {"legend": {"calcs": ["mean"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum (increase(scrapjack_player_rtt_seconds_sum{job=\"scrapjack\"}[max_of($__interval, 5m)])) / (sum (increase(scrapjack_player_rtt_seconds_count{job=\"scrapjack\"}[max_of($__interval, 5m)])) > 0)", "legendFormat": "Average", "refId": "A"},
+        {"expr": "histogram_quantile(0.95, sum by(le) (rate(scrapjack_player_rtt_seconds_bucket{job=\"scrapjack\"}[max_of($__interval, 5m)]))) >= 0", "legendFormat": "95th percentile", "refId": "B"}
+      ],
+      "title": "Player Latency",
+      "type": "timeseries"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 34}, "id": 102, "title": "Players and Rooms", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Players connected to each game server, stacked. Covers every mode.",
@@ -179,7 +490,7 @@
           "unit": "short"
         }
       },
-      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 8},
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 35},
       "id": 13,
       "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum by(server) (scrapjack_players{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"}],
@@ -199,7 +510,7 @@
           "unit": "short"
         }
       },
-      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 8},
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 35},
       "id": 14,
       "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum by(server) (scrapjack_rooms{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"}],
@@ -220,7 +531,7 @@
           "unit": "short"
         }
       },
-      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 17},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 44},
       "id": 15,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum(scrapjack_players{job=\"scrapjack\"}) / (sum(scrapjack_rooms{job=\"scrapjack\"}) > 0)", "legendFormat": "Average", "refId": "A"}],
@@ -240,7 +551,7 @@
           "unit": "short"
         }
       },
-      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 17},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 44},
       "id": 16,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum(cloudflared_tunnel_concurrent_requests_per_tunnel{job=\"scrapjack-tunnel\"})", "legendFormat": "Open connections", "refId": "A"}],
@@ -251,7 +562,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Hours players spent connected in the selected time range, added up. Based on one sample every 30 seconds.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 1, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "suffix: h"}},
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 17},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 44},
       "id": 17,
       "options": {
         "displayMode": "basic",
@@ -272,7 +583,127 @@
       "title": "Player-Hours by Server",
       "type": "bargauge"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 25}, "id": 103, "title": "Capacity", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Open rooms in each mode, stacked, lobbies included.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "drawStyle": "line", "fillOpacity": 25, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Duel"}, "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Battle Royale"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Team Deathmatch"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 52},
+      "id": 216,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum(scrapjack_rooms_by_mode{job=\"scrapjack\",mode=\"duel\"})", "legendFormat": "Duel", "refId": "A"},
+        {"expr": "sum(scrapjack_rooms_by_mode{job=\"scrapjack\",mode=\"royale\"})", "legendFormat": "Battle Royale", "refId": "B"},
+        {"expr": "sum(scrapjack_rooms_by_mode{job=\"scrapjack\",mode=\"tdm\"})", "legendFormat": "Team Deathmatch", "refId": "C"}
+      ],
+      "title": "Rooms by Mode",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players connected in public and in private rooms, stacked.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "drawStyle": "line", "fillOpacity": 25, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Public"}, "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Private"}, "properties": [{"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 52},
+      "id": 217,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum(scrapjack_players_by_mode{job=\"scrapjack\",visibility=\"public\"})", "legendFormat": "Public", "refId": "A"},
+        {"expr": "sum(scrapjack_players_by_mode{job=\"scrapjack\",visibility=\"private\"})", "legendFormat": "Private", "refId": "B"}
+      ],
+      "title": "Public and Private Players",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Seats taken by players in each mode. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Duel"}, "properties": [{"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Battle Royale"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Team Deathmatch"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 52},
+      "id": 218,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "round(sum (increase(scrapjack_joins_total{job=\"scrapjack\",mode=\"duel\"}[$__interval])))", "legendFormat": "Duel", "refId": "A"},
+        {"expr": "round(sum (increase(scrapjack_joins_total{job=\"scrapjack\",mode=\"royale\"}[$__interval])))", "legendFormat": "Battle Royale", "refId": "B"},
+        {"expr": "round(sum (increase(scrapjack_joins_total{job=\"scrapjack\",mode=\"tdm\"}[$__interval])))", "legendFormat": "Team Deathmatch", "refId": "C"}
+      ],
+      "title": "Joins by Mode",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players and open rooms now, and the most players connected at once in the selected time range.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Mode"}, "properties": [{"id": "mappings", "value": [{"options": {"duel": {"color": "blue", "index": 0, "text": "Duel"}, "royale": {"color": "orange", "index": 1, "text": "Battle Royale"}, "tdm": {"color": "purple", "index": 2, "text": "Team Deathmatch"}}, "type": "value"}]}, {"id": "custom.width", "value": 160}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 60},
+      "id": 219,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Mode"}]},
+      "targets": [
+        {"expr": "sum by(mode) (scrapjack_players_by_mode{job=\"scrapjack\",visibility=\"public\"})", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "sum by(mode) (scrapjack_players_by_mode{job=\"scrapjack\",visibility=\"private\"})", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "sum by(mode) (scrapjack_rooms_by_mode{job=\"scrapjack\",visibility=\"public\"})", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "sum by(mode) (scrapjack_rooms_by_mode{job=\"scrapjack\",visibility=\"private\"})", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "max_over_time(sum by(mode) (scrapjack_players_by_mode{job=\"scrapjack\",visibility=\"public\"})[$__range:1m])", "format": "table", "instant": true, "range": false, "refId": "E"},
+        {"expr": "max_over_time(sum by(mode) (scrapjack_players_by_mode{job=\"scrapjack\",visibility=\"private\"})[$__range:1m])", "format": "table", "instant": true, "range": false, "refId": "F"}
+      ],
+      "title": "Public and Private by Mode",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4, "Value #E": 5, "Value #F": 6, "mode": 0},
+            "renameByName": {"Value #A": "Public Players", "Value #B": "Private Players", "Value #C": "Public Rooms", "Value #D": "Private Rooms", "Value #E": "Peak Public", "Value #F": "Peak Private", "mode": "Mode"}
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 66}, "id": 103, "title": "Capacity", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Open rooms on each server out of the 6 it holds.",
@@ -287,7 +718,7 @@
           "unit": "suffix: / 6"
         }
       },
-      "gridPos": {"h": 8, "w": 6, "x": 0, "y": 26},
+      "gridPos": {"h": 8, "w": 6, "x": 0, "y": 67},
       "id": 18,
       "options": {
         "displayMode": "basic",
@@ -324,7 +755,7 @@
           {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]}
         ]
       },
-      "gridPos": {"h": 8, "w": 10, "x": 6, "y": 26},
+      "gridPos": {"h": 8, "w": 10, "x": 6, "y": 67},
       "id": 19,
       "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum(scrapjack_rooms{job=\"scrapjack\"})", "legendFormat": "Open rooms", "refId": "A"}, {"expr": "6 * count(scrapjack_rooms{job=\"scrapjack\"})", "legendFormat": "Capacity", "refId": "B"}],
@@ -348,7 +779,7 @@
           {"matcher": {"id": "byName", "options": "overload"}, "properties": [{"id": "displayName", "value": "Server overloaded"}, {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]}
         ]
       },
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 26},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 67},
       "id": 20,
       "interval": "5m",
       "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -356,7 +787,111 @@
       "title": "Players Turned Away",
       "type": "timeseries"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 34}, "id": 104, "title": "Server Health", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Slots for Battle Royale and Team Deathmatch matches in use on all servers, and rooms waiting for one.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 3, "drawStyle": "line", "fillOpacity": 10, "lineInterpolation": "stepAfter", "lineWidth": 2, "showPoints": "never"},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]},
+          {"matcher": {"id": "byName", "options": "Rooms waiting"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 14, "x": 0, "y": 75},
+      "id": 220,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum(scrapjack_match_slots_used{job=\"scrapjack\"})", "legendFormat": "Slots in use", "refId": "A"},
+        {"expr": "sum(scrapjack_match_slots_limit{job=\"scrapjack\"})", "legendFormat": "Limit", "refId": "B"},
+        {"expr": "sum(scrapjack_match_queue{job=\"scrapjack\"})", "legendFormat": "Rooms waiting", "refId": "C"}
+      ],
+      "title": "Group Match Slots and Queue",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Joins refused as full in the selected time range, by what was full: the servers' rooms, the group match slots with their queue, the group rooms, or the one room chosen.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "server"}, "properties": [{"id": "displayName", "value": "No room left"}]},
+          {"matcher": {"id": "byName", "options": "slots"}, "properties": [{"id": "displayName", "value": "Slots and queue full"}]},
+          {"matcher": {"id": "byName", "options": "lobbies"}, "properties": [{"id": "displayName", "value": "Group rooms taken"}]},
+          {"matcher": {"id": "byName", "options": "room"}, "properties": [{"id": "displayName", "value": "Chosen room full"}]}
+        ]
+      },
+      "gridPos": {"h": 8, "w": 10, "x": 14, "y": 75},
+      "id": 221,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(reason) (increase(scrapjack_full_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{reason}}", "range": false, "refId": "A"}],
+      "title": "Full Refusals by Reason",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Rooms, group match slots and waiting rooms on each server, with the limits it reports. Peaks cover the selected time range.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Waiting"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Peak Waiting"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 83},
+      "id": 222,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Server"}]},
+      "targets": [
+        {"expr": "max by(server) (scrapjack_rooms{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "max by(server) (scrapjack_rooms_limit{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "max by(server) (max_over_time(scrapjack_rooms{job=\"scrapjack\"}[$__range]))", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "max by(server) (scrapjack_match_slots_used{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "max by(server) (scrapjack_match_slots_limit{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "E"},
+        {"expr": "max by(server) (max_over_time(scrapjack_match_slots_used{job=\"scrapjack\"}[$__range]))", "format": "table", "instant": true, "range": false, "refId": "F"},
+        {"expr": "max by(server) (scrapjack_match_queue{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "G"},
+        {"expr": "max by(server) (max_over_time(scrapjack_match_queue{job=\"scrapjack\"}[$__range]))", "format": "table", "instant": true, "range": false, "refId": "H"}
+      ],
+      "title": "Capacity by Server",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4, "Value #E": 5, "Value #F": 6, "Value #G": 7, "Value #H": 8, "server": 0},
+            "renameByName": {
+              "Value #A": "Rooms",
+              "Value #B": "Room Limit",
+              "Value #C": "Peak Rooms",
+              "Value #D": "Slots Used",
+              "Value #E": "Slot Limit",
+              "Value #F": "Peak Slots",
+              "Value #G": "Waiting",
+              "Value #H": "Peak Waiting",
+              "server": "Server"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 89}, "id": 104, "title": "Server Health", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "CPU is the share of the one core each server reserves, and memory the share of its hard limit. Kicks and availability cover the selected time range. Missing means Nomad lists no such server.",
@@ -374,7 +909,7 @@
           {"matcher": {"id": "byName", "options": "Availability"}, "properties": [{"id": "unit", "value": "percentunit"}, {"id": "decimals", "value": 2}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 0.95}, {"color": "text", "value": 0.999}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
         ]
       },
-      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 35},
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 90},
       "id": 21,
       "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Server"}]},
       "targets": [
@@ -423,7 +958,7 @@
           "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
         }
       },
-      "gridPos": {"h": 7, "w": 13, "x": 0, "y": 41},
+      "gridPos": {"h": 7, "w": 13, "x": 0, "y": 96},
       "id": 22,
       "options": {"legend": {"showLegend": false}, "mergeValues": true, "rowHeight": 0.8, "showValue": "never"},
       "targets": [
@@ -446,7 +981,7 @@
           {"matcher": {"id": "byName", "options": "Lost"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
         ]
       },
-      "gridPos": {"h": 7, "w": 11, "x": 13, "y": 41},
+      "gridPos": {"h": 7, "w": 11, "x": 13, "y": 96},
       "id": 23,
       "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Job"}]},
       "targets": [
@@ -470,7 +1005,108 @@
       ],
       "type": "table"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 48}, "id": 105, "title": "Performance and Latency", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Version and build each server runs, and how long ago it started. Overloads, errors and failed matches cover the selected time range. Tick lateness and latency are averages over that range.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Uptime"}, "properties": [{"id": "unit", "value": "dtdurations"}]},
+          {"matcher": {"id": "byName", "options": "Failed Matches"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Overloads"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Server Errors"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Avg Tick Lateness"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}, {"id": "mappings", "value": [{"options": {"-1": {"color": "text", "index": 0, "text": "None"}}, "type": "value"}]}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 0.02}, {"color": "red", "value": 0.04}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Avg Player Latency"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}, {"id": "mappings", "value": [{"options": {"-1": {"color": "text", "index": 0, "text": "None"}}, "type": "value"}]}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 0.15}, {"color": "red", "value": 0.3}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 103},
+      "id": 223,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Server"}]},
+      "targets": [
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() (time() - max by(server) (scrapjack_start_time_seconds{job=\"scrapjack\"})))", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() (sum by(server) (scrapjack_matches_active{job=\"scrapjack\"})))", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() (round(sum by(server) (increase(scrapjack_matches_started_total{job=\"scrapjack\"}[$__range])))))", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() (round(sum by(server) (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"failed\"}[$__range])))))", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() ((sum by(server) (increase(scrapjack_tick_lateness_seconds_sum{job=\"scrapjack\"}[$__range])) / (sum by(server) (increase(scrapjack_tick_lateness_seconds_count{job=\"scrapjack\"}[$__range])) > 0)) or (max by(server) (scrapjack_start_time_seconds{job=\"scrapjack\"}) * 0 - 1)))", "format": "table", "instant": true, "range": false, "refId": "E"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() ((sum by(server) (increase(scrapjack_player_rtt_seconds_sum{job=\"scrapjack\"}[$__range])) / (sum by(server) (increase(scrapjack_player_rtt_seconds_count{job=\"scrapjack\"}[$__range])) > 0)) or (max by(server) (scrapjack_start_time_seconds{job=\"scrapjack\"}) * 0 - 1)))", "format": "table", "instant": true, "range": false, "refId": "F"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() (round(sum by(server) (increase(scrapjack_overloads_total{job=\"scrapjack\"}[$__range])))))", "format": "table", "instant": true, "range": false, "refId": "G"},
+        {"expr": "max by(server, version, build) (topk by(server) (1, max by(server, version, build) (scrapjack_build_info{job=\"scrapjack\"})) * on(server) group_left() (round(sum by(server) (increase(scrapjack_errors_total{job=\"scrapjack\"}[$__range])))))", "format": "table", "instant": true, "range": false, "refId": "H"}
+      ],
+      "title": "Build and Uptime",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 3, "Value #B": 4, "Value #C": 5, "Value #D": 6, "Value #E": 7, "Value #F": 8, "Value #G": 9, "Value #H": 10, "build": 2, "server": 0, "version": 1},
+            "renameByName": {
+              "Value #A": "Uptime",
+              "Value #B": "Active Matches",
+              "Value #C": "Matches Started",
+              "Value #D": "Failed Matches",
+              "Value #E": "Avg Tick Lateness",
+              "Value #F": "Avg Player Latency",
+              "Value #G": "Overloads",
+              "Value #H": "Server Errors",
+              "build": "Build",
+              "server": "Server",
+              "version": "Version"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Peers each server reaches now on the same build. Peers Lost counts peers that were unreachable at some point in the selected time range, and the failure counts cover that range too. Only clustered servers report this.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "custom": {"align": "auto", "minWidth": 60}, "decimals": 0, "noValue": "Not clustered", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Peers Lost"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Peer Found Down"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Failed Peer Joins"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Other Build Seen"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]},
+          {"matcher": {"id": "byName", "options": "Server List Unreadable"}, "properties": [{"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}
+        ]
+      },
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 109},
+      "id": 224,
+      "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Server"}]},
+      "targets": [
+        {"expr": "sum by(server) (scrapjack_peer_up{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "A"},
+        {"expr": "count by(server) (scrapjack_peer_up{job=\"scrapjack\"})", "format": "table", "instant": true, "range": false, "refId": "B"},
+        {"expr": "count by(server) (min by(server, peer) (min_over_time(scrapjack_peer_up{job=\"scrapjack\"}[$__range])) == 0) or (count by(server) (scrapjack_peer_up{job=\"scrapjack\"}) * 0)", "format": "table", "instant": true, "range": false, "refId": "C"},
+        {"expr": "round(sum by(server) (increase(scrapjack_peer_failures_total{job=\"scrapjack\",kind=\"down\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "D"},
+        {"expr": "round(sum by(server) (increase(scrapjack_peer_failures_total{job=\"scrapjack\",kind=\"join\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "E"},
+        {"expr": "round(sum by(server) (increase(scrapjack_peer_failures_total{job=\"scrapjack\",kind=\"build\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "F"},
+        {"expr": "round(sum by(server) (increase(scrapjack_peer_failures_total{job=\"scrapjack\",kind=\"discovery\"}[$__range])))", "format": "table", "instant": true, "range": false, "refId": "G"}
+      ],
+      "title": "Cluster Health",
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4, "Value #E": 5, "Value #F": 6, "Value #G": 7, "server": 0},
+            "renameByName": {
+              "Value #A": "Peers Reached",
+              "Value #B": "Peers",
+              "Value #C": "Peers Lost",
+              "Value #D": "Peer Found Down",
+              "Value #E": "Failed Peer Joins",
+              "Value #F": "Other Build Seen",
+              "Value #G": "Server List Unreadable",
+              "server": "Server"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 115}, "id": 105, "title": "Performance and Latency", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "CPU used as a share of the one core each server reserves. The game simulates on one thread, so long stretches near 100% delay matches.",
@@ -484,7 +1120,7 @@
           "unit": "percent"
         }
       },
-      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 49},
+      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 116},
       "id": 24,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -509,7 +1145,7 @@
           {"matcher": {"id": "byFrameRefID", "options": "C"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]}
         ]
       },
-      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 49},
+      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 116},
       "id": 25,
       "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -532,7 +1168,7 @@
           "unit": "s"
         }
       },
-      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 49},
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 116},
       "id": 26,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "max by(server) (scrape_duration_seconds{job=\"scrapjack\"})", "legendFormat": "Server {{server}}", "refId": "A"}],
@@ -552,7 +1188,7 @@
           "unit": "ms"
         }
       },
-      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 58},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 125},
       "id": 27,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -574,7 +1210,7 @@
           "unit": "Bps"
         }
       },
-      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 58},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 125},
       "id": 28,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum by(node) (rate(node_network_receive_bytes_total{device=\"sj-game\"}[$__rate_interval]))", "legendFormat": "{{node}}", "refId": "A"}],
@@ -595,7 +1231,7 @@
         },
         "overrides": [{"matcher": {"id": "byName", "options": "Refused while overloaded"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]}]
       },
-      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 58},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 125},
       "id": 29,
       "interval": "5m",
       "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -617,7 +1253,7 @@
           "unit": "percent"
         }
       },
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 66},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 133},
       "id": 30,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "100 - (avg by(node) (rate(node_cpu_seconds_total{mode=\"idle\"}[$__rate_interval])) * 100)", "legendFormat": "{{node}}", "refId": "A"}],
@@ -637,19 +1273,80 @@
           "unit": "celsius"
         }
       },
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 66},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 133},
       "id": 31,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "max by(node) (node_thermal_zone_temp{type=\"cpu-thermal\"})", "legendFormat": "{{node}}", "refId": "A"}],
       "title": "Host Temperature",
       "type": "timeseries"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 74}, "id": 106, "title": "Errors and Disconnects", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "When each server took no new rooms because of overload. Very short spells can fall between samples.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "custom": {"fillOpacity": 80, "lineWidth": 0, "spanNulls": false},
+          "mappings": [{"options": {"0": {"color": "green", "index": 0, "text": "Normal"}, "1": {"color": "red", "index": 1, "text": "Overloaded"}}, "type": "value"}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 141},
+      "id": 225,
+      "options": {"legend": {"showLegend": false}, "mergeValues": true, "rowHeight": 0.8, "showValue": "never"},
+      "targets": [{"expr": "max by(server) (max_over_time(scrapjack_overloaded{job=\"scrapjack\"}[max_of($__interval, 1m)]))", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Overload by Server",
+      "type": "state-timeline"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Times each server became overloaded, short spells included. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 141},
+      "id": 226,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(server) (increase(scrapjack_overloads_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "Server {{server}}", "refId": "A"}],
+      "title": "Overloads by Server",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Average round trip between each server and its players over five minutes or more.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 0.1, "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "auto"},
+          "min": 0,
+          "noValue": "No players connected",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "s"
+        }
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 141},
+      "id": 227,
+      "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "sum by(server) (increase(scrapjack_player_rtt_seconds_sum{job=\"scrapjack\"}[max_of($__interval, 5m)])) / (sum by(server) (increase(scrapjack_player_rtt_seconds_count{job=\"scrapjack\"}[max_of($__interval, 5m)])) > 0)", "legendFormat": "Server {{server}}", "refId": "A"}
+      ],
+      "title": "Player Latency by Server",
+      "type": "timeseries"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 149}, "id": 106, "title": "Errors and Disconnects", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Public requests answered with HTTP 5xx in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 75},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 150},
       "id": 32,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [
@@ -662,7 +1359,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Public requests the tunnel could not deliver to the proxy in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 75},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 150},
       "id": 33,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(cloudflared_tunnel_request_errors{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -681,7 +1378,7 @@
           "unit": "percentunit"
         }
       },
-      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 75},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 150},
       "id": 34,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [
@@ -694,7 +1391,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Game server and tunnel tasks Nomad restarted in the selected time range, for example after a crash or failed health checks. A restart disconnects every player on that server.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 75},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 150},
       "id": 35,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "count(count_over_time(nomad_client_allocs_restart{exported_job=~\"scrapjack|scrapjack-tunnel\"}[$__range])) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -705,7 +1402,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Game server and tunnel tasks stopped for passing their memory limit in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 75},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 150},
       "id": 36,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "count(count_over_time(nomad_client_allocs_oom_killed{exported_job=~\"scrapjack|scrapjack-tunnel\"}[$__range])) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -716,7 +1413,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Connections between the tunnel and Cloudflare that closed in the selected time range. Players carried by them have to reconnect.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 75},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 150},
       "id": 37,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(quic_client_closed_connections{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -737,7 +1434,7 @@
         },
         "overrides": [{"matcher": {"id": "byName", "options": "Undelivered"}, "properties": [{"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}]
       },
-      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 78},
+      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 153},
       "id": 38,
       "interval": "5m",
       "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -761,7 +1458,7 @@
           "unit": "short"
         }
       },
-      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 78},
+      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 153},
       "id": 39,
       "interval": "5m",
       "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -786,7 +1483,7 @@
           {"matcher": {"id": "byName", "options": "Edge drops"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]}
         ]
       },
-      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 78},
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 153},
       "id": 40,
       "interval": "5m",
       "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -797,7 +1494,164 @@
       "title": "Starts and Edge Drops",
       "type": "timeseries"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 87}, "id": 107, "title": "Refusals", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Faults inside the game servers in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 162},
+      "id": 228,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_errors_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Server Errors",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Matches stopped by a server fault in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 162},
+      "id": 229,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_matches_ended_total{job=\"scrapjack\",outcome=\"failed\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Failed Matches",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Lost connections in the selected time range. The seat is held for a return.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "blue", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 162},
+      "id": 230,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_drops_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Drops",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players who came back to a held seat in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "blue", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 162},
+      "id": 231,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_reconnects_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Reconnects",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Players who dropped and never returned in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 162},
+      "id": 232,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_leaves_total{job=\"scrapjack\",reason=\"lost\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Lost Players",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Clients dropped for not reading fast enough in the selected time range.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 162},
+      "id": 233,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_slow_clients_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Slow Clients",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "How lost connections ended: the player came back to the held seat or never returned. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Reconnected"}, "properties": [{"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "Never returned"}, "properties": [{"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 10, "w": 8, "x": 0, "y": 165},
+      "id": 234,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"expr": "round(sum (increase(scrapjack_reconnects_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "Reconnected", "refId": "A"},
+        {"expr": "round(sum (increase(scrapjack_leaves_total{job=\"scrapjack\",reason=\"lost\"}[$__interval])))", "legendFormat": "Never returned", "refId": "B"}
+      ],
+      "title": "After a Drop",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Seats given up in the selected time range, by reason.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "left"}, "properties": [{"id": "displayName", "value": "Left by choice"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}}]},
+          {"matcher": {"id": "byName", "options": "lost"}, "properties": [{"id": "displayName", "value": "Never returned"}]},
+          {"matcher": {"id": "byName", "options": "idle"}, "properties": [{"id": "displayName", "value": "Idle room closed"}]},
+          {"matcher": {"id": "byName", "options": "afk"}, "properties": [{"id": "displayName", "value": "Inactive in match"}]},
+          {"matcher": {"id": "byName", "options": "drops"}, "properties": [{"id": "displayName", "value": "Too many drops"}]},
+          {"matcher": {"id": "byName", "options": "error"}, "properties": [{"id": "displayName", "value": "Server error"}]},
+          {"matcher": {"id": "byName", "options": "kicked"}, "properties": [{"id": "displayName", "value": "Kicked"}]},
+          {"matcher": {"id": "byName", "options": "other"}, "properties": [{"id": "displayName", "value": "Other"}]}
+        ]
+      },
+      "gridPos": {"h": 10, "w": 8, "x": 8, "y": 165},
+      "id": 235,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(reason) (increase(scrapjack_leaves_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{reason}}", "range": false, "refId": "A"}],
+      "title": "Why Players Left",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Faults inside the game servers in the selected time range, by where they happened.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "http"}, "properties": [{"id": "displayName", "value": "HTTP request"}]},
+          {"matcher": {"id": "byName", "options": "matchmaking"}, "properties": [{"id": "displayName", "value": "Matchmaking"}]},
+          {"matcher": {"id": "byName", "options": "join"}, "properties": [{"id": "displayName", "value": "Join"}]},
+          {"matcher": {"id": "byName", "options": "room"}, "properties": [{"id": "displayName", "value": "Room"}]},
+          {"matcher": {"id": "byName", "options": "process"}, "properties": [{"id": "displayName", "value": "Process"}]}
+        ]
+      },
+      "gridPos": {"h": 10, "w": 8, "x": 16, "y": 165},
+      "id": 236,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(source) (increase(scrapjack_errors_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{source}}", "range": false, "refId": "A"}],
+      "title": "Server Errors by Source",
+      "type": "bargauge"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 175}, "id": 107, "title": "Refusals", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Refused joins, and nicknames the filter replaced. The limits per network cap rooms, players, and seats in one public room. Each bar covers five minutes, or longer over long time ranges.",
@@ -822,7 +1676,7 @@
           {"matcher": {"id": "byName", "options": "name"}, "properties": [{"id": "displayName", "value": "Nickname filtered"}, {"id": "color", "value": {"fixedColor": "super-light-blue", "mode": "fixed"}}]}
         ]
       },
-      "gridPos": {"h": 11, "w": 14, "x": 0, "y": 88},
+      "gridPos": {"h": 11, "w": 14, "x": 0, "y": 176},
       "id": 41,
       "interval": "5m",
       "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -847,7 +1701,7 @@
           {"matcher": {"id": "byName", "options": "name"}, "properties": [{"id": "displayName", "value": "Nickname filtered"}]}
         ]
       },
-      "gridPos": {"h": 11, "w": 10, "x": 14, "y": 88},
+      "gridPos": {"h": 11, "w": 10, "x": 14, "y": 176},
       "id": 42,
       "options": {
         "displayMode": "basic",
@@ -864,12 +1718,82 @@
       "title": "Refusals Total",
       "type": "bargauge"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 99}, "id": 108, "title": "Kicks and Abuse", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Refusals the panels above leave out. Unavailable means a restarting or busy server, or group modes turned off. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "outdated"}, "properties": [{"id": "displayName", "value": "Outdated page"}, {"id": "color", "value": {"fixedColor": "blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "bad_request"}, "properties": [{"id": "displayName", "value": "Bad request"}, {"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "started"}, "properties": [{"id": "displayName", "value": "Match in progress"}, {"id": "color", "value": {"fixedColor": "green", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "not_found"}, "properties": [{"id": "displayName", "value": "Room not found"}, {"id": "color", "value": {"fixedColor": "super-light-blue", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "expired"}, "properties": [{"id": "displayName", "value": "Seat expired"}, {"id": "color", "value": {"fixedColor": "super-light-green", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "origin"}, "properties": [{"id": "displayName", "value": "Foreign origin"}, {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "http_rate"}, "properties": [{"id": "displayName", "value": "HTTP rate limit"}, {"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "ws_rate"}, "properties": [{"id": "displayName", "value": "WebSocket rate limit"}, {"id": "color", "value": {"fixedColor": "dark-orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "ws_limit"}, "properties": [{"id": "displayName", "value": "Too many WebSockets"}, {"id": "color", "value": {"fixedColor": "dark-red", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "unavailable"}, "properties": [{"id": "displayName", "value": "Unavailable"}, {"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "other"}, "properties": [{"id": "displayName", "value": "Other"}, {"id": "color", "value": {"fixedColor": "super-light-purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 12, "w": 14, "x": 0, "y": 187},
+      "id": 237,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(reason) (increase(scrapjack_rejected_total{job=\"scrapjack\"}[$__interval])))", "legendFormat": "{{reason}}", "refId": "A"}],
+      "title": "Other Refusals by Reason",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "The same refusals, totalled over the selected time range.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "outdated"}, "properties": [{"id": "displayName", "value": "Outdated page"}]},
+          {"matcher": {"id": "byName", "options": "bad_request"}, "properties": [{"id": "displayName", "value": "Bad request"}]},
+          {"matcher": {"id": "byName", "options": "started"}, "properties": [{"id": "displayName", "value": "Match in progress"}]},
+          {"matcher": {"id": "byName", "options": "not_found"}, "properties": [{"id": "displayName", "value": "Room not found"}]},
+          {"matcher": {"id": "byName", "options": "expired"}, "properties": [{"id": "displayName", "value": "Seat expired"}]},
+          {"matcher": {"id": "byName", "options": "origin"}, "properties": [{"id": "displayName", "value": "Foreign origin"}]},
+          {"matcher": {"id": "byName", "options": "http_rate"}, "properties": [{"id": "displayName", "value": "HTTP rate limit"}]},
+          {"matcher": {"id": "byName", "options": "ws_rate"}, "properties": [{"id": "displayName", "value": "WebSocket rate limit"}]},
+          {"matcher": {"id": "byName", "options": "ws_limit"}, "properties": [{"id": "displayName", "value": "Too many WebSockets"}]},
+          {"matcher": {"id": "byName", "options": "unavailable"}, "properties": [{"id": "displayName", "value": "Unavailable"}]},
+          {"matcher": {"id": "byName", "options": "other"}, "properties": [{"id": "displayName", "value": "Other"}]}
+        ]
+      },
+      "gridPos": {"h": 12, "w": 10, "x": 14, "y": 187},
+      "id": 238,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(reason) (increase(scrapjack_rejected_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{reason}}", "range": false, "refId": "A"}],
+      "title": "Other Refusals Total",
+      "type": "bargauge"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 199}, "id": 108, "title": "Kicks and Abuse", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Players disconnected for sending too many or invalid messages in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 100},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 200},
       "id": 43,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(scrapjack_kicked_total{job=\"scrapjack\",reason=~\"flood|invalid\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
@@ -880,7 +1804,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Networks barred in the selected time range. Three kicks for flooding, invalid messages or unfair play within ten minutes bar a network for 15 minutes. Repeats double that, up to four hours.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 100},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 200},
       "id": 44,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(scrapjack_cooldowns_total{job=\"scrapjack\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
@@ -891,7 +1815,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Attempts to join from barred networks in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 100},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 200},
       "id": 45,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"barred\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
@@ -902,7 +1826,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Requests refused for coming too fast in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 100},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 200},
       "id": 46,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"rate\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
@@ -913,7 +1837,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Joins refused because one network held too many rooms, players or seats in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 100},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 200},
       "id": 47,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=~\"rooms|players|seats\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
@@ -924,7 +1848,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Nicknames the filter replaced in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "blue", "value": 1}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 100},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 200},
       "id": 48,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(scrapjack_refused_total{job=\"scrapjack\",reason=\"name\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
@@ -951,7 +1875,7 @@
           {"matcher": {"id": "byName", "options": "unready"}, "properties": [{"id": "displayName", "value": "Did not get ready"}, {"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
         ]
       },
-      "gridPos": {"h": 8, "w": 11, "x": 0, "y": 103},
+      "gridPos": {"h": 8, "w": 11, "x": 0, "y": 203},
       "id": 49,
       "interval": "5m",
       "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -972,7 +1896,7 @@
           {"matcher": {"id": "byName", "options": "unready"}, "properties": [{"id": "displayName", "value": "Did not get ready"}]}
         ]
       },
-      "gridPos": {"h": 8, "w": 6, "x": 11, "y": 103},
+      "gridPos": {"h": 8, "w": 6, "x": 11, "y": 203},
       "id": 50,
       "options": {
         "displayMode": "basic",
@@ -1006,7 +1930,7 @@
           {"matcher": {"id": "byName", "options": "Started"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.drawStyle", "value": "bars"}, {"id": "custom.fillOpacity", "value": 70}, {"id": "custom.barAlignment", "value": -1}, {"id": "custom.lineWidth", "value": 1}]}
         ]
       },
-      "gridPos": {"h": 8, "w": 7, "x": 17, "y": 103},
+      "gridPos": {"h": 8, "w": 7, "x": 17, "y": 203},
       "id": 51,
       "interval": "5m",
       "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -1017,7 +1941,88 @@
       "title": "Cooldowns",
       "type": "timeseries"
     },
-    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 111}, "id": 109, "title": "Public Tunnel", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Corrections of the kinds that can lead to a kick when one player collects far too many. A few are normal. Each bar covers five minutes, or longer over long time ranges.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisSoftMax": 5, "barAlignment": -1, "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1, "showPoints": "never", "stacking": {"group": "A", "mode": "normal"}},
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "speed"}, "properties": [{"id": "displayName", "value": "Speed"}, {"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "air"}, "properties": [{"id": "displayName", "value": "Airborne"}, {"id": "color", "value": {"fixedColor": "orange", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "bounds"}, "properties": [{"id": "displayName", "value": "Out of bounds"}, {"id": "color", "value": {"fixedColor": "yellow", "mode": "fixed"}}]},
+          {"matcher": {"id": "byName", "options": "pose"}, "properties": [{"id": "displayName", "value": "Pose"}, {"id": "color", "value": {"fixedColor": "purple", "mode": "fixed"}}]}
+        ]
+      },
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 211},
+      "id": 239,
+      "interval": "5m",
+      "options": {"legend": {"calcs": ["sum"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"expr": "round(sum by(kind) (increase(scrapjack_corrections_total{job=\"scrapjack\",kind=~\"speed|air|bounds|pose\"}[$__interval])))", "legendFormat": "{{kind}}", "refId": "A"}],
+      "title": "Anti-Cheat Corrections",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "All anti-cheat corrections in the selected time range. Honest play produces some, mostly terrain and aim. Kinds that can lead to a kick are orange.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "min": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "speed"}, "properties": [{"id": "displayName", "value": "Speed"}]},
+          {"matcher": {"id": "byName", "options": "air"}, "properties": [{"id": "displayName", "value": "Airborne"}]},
+          {"matcher": {"id": "byName", "options": "bounds"}, "properties": [{"id": "displayName", "value": "Out of bounds"}]},
+          {"matcher": {"id": "byName", "options": "pose"}, "properties": [{"id": "displayName", "value": "Pose"}]},
+          {"matcher": {"id": "byName", "options": "terrain"}, "properties": [{"id": "displayName", "value": "Terrain"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}}]},
+          {"matcher": {"id": "byName", "options": "aim"}, "properties": [{"id": "displayName", "value": "Aim"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}}]},
+          {"matcher": {"id": "byName", "options": "other"}, "properties": [{"id": "displayName", "value": "Other"}, {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}}]}
+        ]
+      },
+      "gridPos": {"h": 9, "w": 8, "x": 12, "y": 211},
+      "id": 240,
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "showUnfilled": true,
+        "sizing": "auto",
+        "text": {"titleSize": 13, "valueSize": 18},
+        "valueMode": "color"
+      },
+      "targets": [{"expr": "sort_desc(round(sum by(kind) (increase(scrapjack_corrections_total{job=\"scrapjack\"}[$__range]))))", "instant": true, "legendFormat": "{{kind}}", "range": false, "refId": "A"}],
+      "title": "Corrections Total",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Forwarded requests from an address the servers do not know as a proxy in the selected time range. Any count suggests a setup problem.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 5, "w": 4, "x": 20, "y": 211},
+      "id": 241,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_untrusted_proxy_total{job=\"scrapjack\",reason=\"source\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Unknown Proxy",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "description": "Forwarded requests with a wrong proxy secret in the selected time range. Any count suggests a setup problem.",
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 0, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}, "unit": "none"}},
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 216},
+      "id": 242,
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
+      "targets": [{"expr": "round(sum (increase(scrapjack_untrusted_proxy_total{job=\"scrapjack\",reason=\"secret\"}[$__range])))", "instant": true, "range": false, "refId": "A"}],
+      "title": "Wrong Proxy Secret",
+      "type": "stat"
+    },
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 220}, "id": 109, "title": "Public Tunnel", "type": "row"},
     {
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Connections from all tunnel copies to Cloudflare. Each copy keeps four.",
@@ -1030,7 +2035,7 @@
           "unit": "none"
         }
       },
-      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 112},
+      "gridPos": {"h": 3, "w": 4, "x": 0, "y": 221},
       "id": 52,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "sum(cloudflared_tunnel_ha_connections{job=\"scrapjack-tunnel\"}) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -1041,7 +2046,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Public requests in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "short"}},
-      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 112},
+      "gridPos": {"h": 3, "w": 4, "x": 4, "y": 221},
       "id": 53,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -1052,7 +2057,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Public requests per second over the last five minutes.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 2, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "none"}},
-      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 112},
+      "gridPos": {"h": 3, "w": 4, "x": 8, "y": 221},
       "id": 54,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "sum(rate(cloudflared_tunnel_total_requests{job=\"scrapjack-tunnel\"}[5m]))", "instant": true, "range": false, "refId": "A"}],
@@ -1063,7 +2068,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Public requests answered with HTTP 4xx in the selected time range. Scanners probing unknown paths show up here.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "short"}},
-      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 112},
+      "gridPos": {"h": 3, "w": 4, "x": 12, "y": 221},
       "id": 55,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [
@@ -1076,7 +2081,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Data sent to public players in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "decimals": 1, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "bytes"}},
-      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 112},
+      "gridPos": {"h": 3, "w": 4, "x": 16, "y": 221},
       "id": 56,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "sum(increase(quic_client_sent_bytes{job=\"scrapjack-tunnel\"}[$__range])) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -1087,7 +2092,7 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "description": "Packets lost between the tunnel and Cloudflare in the selected time range.",
       "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "noValue": "0", "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}, "unit": "short"}},
-      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 112},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 221},
       "id": 57,
       "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "textMode": "auto"},
       "targets": [{"expr": "round(sum (increase(quic_client_lost_packets{job=\"scrapjack-tunnel\"}[$__range]))) or vector(0)", "instant": true, "range": false, "refId": "A"}],
@@ -1106,7 +2111,7 @@
           {"matcher": {"id": "byName", "options": "Uptime"}, "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}]}
         ]
       },
-      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 115},
+      "gridPos": {"h": 5, "w": 24, "x": 0, "y": 224},
       "id": 58,
       "options": {"cellHeight": "sm", "showHeader": true, "sortBy": [{"desc": false, "displayName": "Node"}]},
       "targets": [
@@ -1142,7 +2147,7 @@
           "unit": "reqps"
         }
       },
-      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 120},
+      "gridPos": {"h": 9, "w": 8, "x": 0, "y": 229},
       "id": 59,
       "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [{"expr": "sum by(status_code) (rate(cloudflared_tunnel_response_by_code{job=\"scrapjack-tunnel\"}[$__rate_interval]))", "legendFormat": "{{status_code}}", "refId": "A"}],
@@ -1161,7 +2166,7 @@
           "unit": "reqps"
         }
       },
-      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 120},
+      "gridPos": {"h": 9, "w": 8, "x": 8, "y": 229},
       "id": 60,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -1182,7 +2187,7 @@
           "unit": "Bps"
         }
       },
-      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 120},
+      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 229},
       "id": 61,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -1205,7 +2210,7 @@
           "unit": "percent"
         }
       },
-      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 129},
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 238},
       "id": 62,
       "options": {"legend": {"calcs": ["mean", "max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -1229,7 +2234,7 @@
           {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}, {"id": "custom.lineStyle", "value": {"dash": [10, 10], "fill": "dash"}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.stacking", "value": {"group": "B", "mode": "none"}}, {"id": "custom.lineWidth", "value": 1}]}
         ]
       },
-      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 129},
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 238},
       "id": 63,
       "options": {"legend": {"calcs": ["max"], "displayMode": "table", "placement": "right", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}},
       "targets": [
@@ -1266,5 +2271,5 @@
   "timezone": "browser",
   "title": "Scrapjack",
   "uid": "scrapjack",
-  "version": 1
+  "version": 2
 }
