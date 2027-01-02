@@ -67,7 +67,7 @@ job "scrapjack" {
       }
 
       config {
-        image           = "ghcr.io/djschnei21/scrapjack:0.6.0"
+        image           = "ghcr.io/djschnei21/scrapjack:0.7.0"
         ports           = ["http"]
         init            = true
         readonly_rootfs = true
